@@ -114,11 +114,13 @@ try name ada flag="": _ready
 demo-preprod transcript: _ready
     bash scripts/preprod-demo.sh {{transcript}}
 
+# The seller gets only its public address; no process here inherits a key.
 demo-seller: _ready
-    npx tsx src/demo/seller.ts
+    env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}" npx tsx src/demo/seller.ts
 
+# The agent gets its own key and the seller's address, and no other key.
 demo-agent name calls="3" url="http://localhost:4402/quote": _ready
-    npx tsx src/demo/agent.ts {{name}} {{calls}} {{url}}
+    env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}" AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}})" npx tsx src/demo/agent.ts {{quote(name)}} {{calls}} {{url}}
 
 clean:
     @rm -rf node_modules dist

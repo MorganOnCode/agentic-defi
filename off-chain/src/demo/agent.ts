@@ -3,7 +3,6 @@ import { contextOf } from "../deployment.js";
 import {
   createProvider,
   deploymentName,
-  loadAgentKeys,
   loadDeployment,
   loadEnv,
   queueWriter,
@@ -19,18 +18,27 @@ import { unitOf, Vault } from "../vault.js";
 // than its float; the vault's rules cap the refills.
 //
 //   just -f off-chain/Justfile demo-agent <vault-name> [calls] [seller-url]
+//
+// It holds this agent's key and nothing more: it reads only the root
+// connection files (never .env.local, which holds the owner's and the
+// protocol's keys) and takes the one key from AGENT_MNEMONIC, which the
+// recipe fills from the agent key file in a separate short process. It pays
+// only SELLER_ADDRESS, whatever address a server on the seller URL names.
 
 const [name, callsArg = "3", sellerUrl = "http://localhost:4402/quote"] = process.argv.slice(2);
 if (!name) throw new Error("usage: demo-agent <vault-name> [calls] [seller-url]");
 
-const env = loadEnv();
+const env = loadEnv(["../.env", "../.env.local"]);
+const mnemonic = (process.env.AGENT_MNEMONIC ?? "").trim();
+delete process.env.AGENT_MNEMONIC;
+if (!mnemonic) throw new Error(`AGENT_MNEMONIC is not set: start the demo agent with just demo-agent ${name}`);
+const seller = (process.env.SELLER_ADDRESS ?? "").trim();
+if (!seller) throw new Error("SELLER_ADDRESS is not set: the agent pays only the seller it is told to");
 const provider = createProvider(env.provider);
 const network = await resolveNetwork(env, provider);
 const d = loadDeployment(deploymentName(env));
 const deployment = d?.vaults.find((v) => v.name === name);
 if (!d || !deployment) throw new Error(`No vault ${name} in deployments/${deploymentName(env)}.json`);
-const mnemonic = loadAgentKeys()[name];
-if (!mnemonic) throw new Error(`No key for agent ${name}`);
 
 const wallet = await walletFromMnemonic(provider, env.networkId, mnemonic);
 const client = new AgentClient(new Vault({ provider, network }, deployment, contextOf(d)), wallet, {
@@ -49,6 +57,10 @@ for (let i = 1; i <= Number(callsArg); i++) {
   }
   const invoice = (await ask.json()) as { price: string; unit?: string; payTo: string; network?: string };
   const { price, payTo } = invoice;
+  if (payTo !== seller) {
+    console.log(`call ${i}: the server asks to be paid at ${payTo}, not the configured seller; stopping`);
+    break;
+  }
   // Pay only what this vault budgets, on this network: a price in another
   // asset would be paid in the wrong one.
   if ((invoice.unit ?? "lovelace") !== unit || invoice.network !== env.network) {
