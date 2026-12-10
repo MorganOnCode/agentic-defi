@@ -5,6 +5,7 @@ import {
   type BuiltTx,
   type IEvaluator,
   MeshWallet,
+  ScriptEvaluationError,
   type NetworkInput,
   type UTxO,
   YaciProvider,
@@ -121,10 +122,20 @@ export class LetThroughEvaluator implements IEvaluator {
 
   constructor(private readonly inner: IEvaluator) {}
 
+  // The builder hands its network (slot config, cost models) to the evaluator
+  // here; without it the inner evaluator cannot evaluate a transaction with a
+  // validity interval and fails before any script runs.
+  configure(context: Parameters<NonNullable<IEvaluator["configure"]>>[0]): void {
+    this.inner.configure?.(context);
+  }
+
   async evaluateTx(tx: string, additionalUtxos?: UTxO[], additionalTxs?: string[]) {
     try {
       return await this.inner.evaluateTx(tx, additionalUtxos, additionalTxs);
-    } catch {
+    } catch (err) {
+      // Only a script that ran and failed is let through for the node to
+      // judge; any other evaluator error is a broken test, not a refusal.
+      if (!ScriptEvaluationError.is(err)) throw err;
       this.failed = true;
       const redeemers = deserializeTx(tx).witnessSet().redeemers()?.values() ?? [];
       const tags = ["SPEND", "MINT", "CERT", "REWARD", "VOTE", "PROPOSE"] as const;

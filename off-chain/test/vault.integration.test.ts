@@ -27,6 +27,7 @@ import {
   output,
   type PartEntry,
   resolveNativeScriptHash,
+  spend,
   TxBuilder,
   YaciProvider,
 } from "@meshsdk/core";
@@ -63,6 +64,7 @@ import {
   wait,
   waitForHash,
 } from "./devnet.js";
+import { AgentClient, cosignAndSubmit, type PendingCosign, verifyPending } from "../src/agent.js";
 import { feesByAsset, vaultSpends } from "../src/history.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
@@ -268,17 +270,61 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       expect(lovelaceAt(await provider.fetchAddressUTxOs(seller.address))).toBe(sellerBefore + 10n * ADA);
       const fee2 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
 
-      // Above the co-sign amount, the owner signs too.
-      const big = await vaultA.spend(agentA.wallet, 40n * ADA);
-      await big.sign();
-      expect(big.missing.map((k) => k.keyHash)).toContain(owner.keyHash);
-      await big.sign({ signers: owner.wallet });
-      await big.submit();
-      await waitForHash(provider, big.txHash);
+      // Someone pays the vault's address without its NFT: not a link in the
+      // vault's chain, so the history must step over it.
+      await submit(
+        provider,
+        await new TxBuilder({ network, provider }).build(
+          [output({ address: vaultA.address, value: [{ unit: "lovelace", quantity: "2000000" }] })],
+          { payer: seller.wallet },
+        ),
+      );
+
+      // Above the co-sign amount the agent queues the refill for the owner,
+      // who signs only after checking it is that refill and nothing else
+      // (review finding approval-and-earnings-scenarios).
+      const queued: PendingCosign[] = [];
+      const clientA = new AgentClient(vaultA, agentA.wallet, { onCosign: async (p) => void queued.push(p) });
+      const big = await clientA.requestRefill(40n * ADA);
+      expect(big.status).toBe("needs-cosign");
+      const pending = queued[0]!;
+      expect(await verifyPending(vaultA, pending, await chainTime(provider))).toEqual([]);
+      const beforeCosign = (await vaultA.read())!.utxo.input;
+      // A request whose words differ from its transaction is refused.
+      const tampered = { ...pending, amount: (40n * ADA - 1n).toString() };
+      await expect(cosignAndSubmit(owner.wallet, vaultA, tampered)).rejects.toThrow(/Refusing to co-sign/);
+      // So is an unrelated transaction presented under the request's words:
+      // here an agent-signed payment from the float to itself.
+      const unrelated = await new TxBuilder({ network, provider }).build(
+        [output({ address: agentA.address, value: [{ unit: "lovelace", quantity: "2000000" }] })],
+        { payer: agentA.wallet },
+      );
+      await unrelated.sign();
+      const swapped = { ...pending, id: unrelated.txHash, txHash: unrelated.txHash, partialTx: unrelated.partialTx };
+      const swappedProblems = await verifyPending(vaultA, swapped, await chainTime(provider));
+      expect(swappedProblems).toContain("it does not spend the vault's current output");
+      await expect(cosignAndSubmit(owner.wallet, vaultA, swapped)).rejects.toThrow(/Refusing to co-sign/);
+      expect((await vaultA.read())!.utxo.input).toEqual(beforeCosign);
+      await waitForHash(provider, await cosignAndSubmit(owner.wallet, vaultA, pending));
       const stateA2 = (await vaultA.read())!;
       // 1% of 40 ADA is 0.4 ADA, under the floor again.
       const fee3 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
       expect(stateA2.state.accSpend).toBe(10n * ADA + fee1 + 5n * ADA + fee2 + 40n * ADA + fee3);
+
+      // Fees earned stay counted after the treasury collects its fee outputs,
+      // and the refill after the unrelated receipt above is still counted.
+      await submit(
+        provider,
+        await new TxBuilder({ network, provider }).build(
+          (await tagged(vaultA.walletHash)).map((utxo) => spend.pubKey({ utxo })),
+          { payer: treasury.wallet },
+        ),
+      );
+      expect(await tagged(vaultA.walletHash)).toHaveLength(0);
+      const historyA2 = await vaultSpends(vaultA, treasury.address);
+      expect(historyA2).toHaveLength(3);
+      expect(feesByAsset(historyA2).get("lovelace")).toBe(fee1 + fee2 + fee3);
+      expect(historyA2.map((x) => x.recipients)).toEqual([[agentA.address], [seller.address], [agentA.address]]);
 
       // An owner deposit runs no spender script and pays no fee.
       const treasuryBeforeDeposit = await treasuryBalance();
@@ -425,11 +471,23 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       // Let the proposal through after its delay, then restore the devnet fee.
       await poll(() => chainTime(provider), (time) => time >= early.applyAfter, 120, 1000);
       await submit(provider, await protocol.applyFee());
-      const restore = await protocol.proposeFee({ treasury: treasury.address, ...FEE });
+      // The restored fee also lists a floor for the test token, above what the
+      // rate charges a 10,000,000-unit refill (100,000): the floor is owed.
+      const feeWithTokenFloor = { treasury: treasury.address, ...FEE, tokenFloors: [{ unit: usdUnit, floor: 200_000n }] };
+      const restore = await protocol.proposeFee(feeWithTokenFloor);
       await submit(provider, restore.built);
       await poll(() => chainTime(provider), (time) => time >= restore.applyAfter, 120, 1000);
       await submit(provider, await protocol.applyFee());
-      expect((await protocol.read()).current).toEqual({ treasury: treasury.address, ...FEE });
+      expect((await protocol.read()).current).toEqual(feeWithTokenFloor);
+      const tBefore = (await t.vault.read())!;
+      const treasuryUsdBefore = quantityAt(await provider.fetchAddressUTxOs(treasury.address), usdUnit);
+      await submit(provider, await t.vault.spend(agentB.wallet, 10_000_000n));
+      const tAfter = (await t.vault.read())!;
+      expect(tAfter.balance).toBe(tBefore.balance - 10_200_000n);
+      expect(quantityAt(await provider.fetchAddressUTxOs(treasury.address), usdUnit)).toBe(treasuryUsdBefore + 200_000n);
+      const tHistory = await vaultSpends(t.vault, treasury.address);
+      expect(feesByAsset(tHistory).get(usdUnit)).toBe(300_000n);
+      expect(tHistory.every((x) => x.feeCarrierLovelace > 0n)).toBe(true);
 
       // --- two vaults in one transaction ------------------------------------
       // Each vault's allow-list must admit the other's continuation output, so
