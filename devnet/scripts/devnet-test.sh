@@ -100,7 +100,7 @@ teardown() {
     echo "Recent devnet log:"
     # Drop any line naming key material: the devkit can print the keys of
     # the wallets it generates, and this output ends up in CI logs.
-    tail -n 80 "$LOG" 2>/dev/null | grep -v -i -E 'skey|signing ?key|private|mnemonic|xprv|cborhex' || true
+    tail -n 80 "$LOG" 2>/dev/null | grep -v -i -E 'skey|signing ?key|payment key|staking key|_sk1|private|mnemonic|xprv|cborhex' || true
   fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
