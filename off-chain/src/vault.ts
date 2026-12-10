@@ -853,6 +853,21 @@ export class Fleet extends SettingsInstance {
   }
 
   /**
+   * Add one agent key to the members the fleet's current Settings output
+   * holds, under the same refusals as `proposeMembers`; the union is taken
+   * from the output the proposal spends, so a concurrent enrolment that
+   * already landed is kept.
+   */
+  async proposeAddMember(key: string, now?: number) {
+    const snapshot = await this.fetch();
+    const state = await this.read(snapshot);
+    if (state.frozen) throw new Error("The fleet is frozen: unfreeze it before changing its agents");
+    if (state.pending) throw new Error("A fleet change is pending: apply it before changing its agents");
+    if (state.members.includes(key)) return null;
+    return this.proposeConfig(snapshot, state, { members: [...state.members, key], threshold: 1 }, now);
+  }
+
+  /**
    * Apply the pending change. With `expected`, only when the pending value is
    * exactly that one, so a caller applies the proposal it made and not one
    * that replaced it.
@@ -1190,7 +1205,9 @@ export class Vault {
    * the same vault with new parameters; its wallet (seed and owner) must be
    * unchanged, so the address, NFT and funds stay where they are. A new rule
    * instance starts with an empty period (its `publish` accepts only that),
-   * so the spend already counted this period is not carried over. Returns the
+   * so the spend already counted this period is not carried over; when the
+   * rule's own parameters are unchanged (a seller or fee cap change only),
+   * the rule instance stays and keeps its count. Returns the
    * transaction and the vault record to save once it is confirmed.
    *
    * The wallet script must be on chain as a reference script (as
@@ -1214,7 +1231,9 @@ export class Vault {
     const parts = walletUpdatePermissionsParts({
       script: this.walletScript,
       walletUtxo: v.utxo,
-      newDatum: vaultDatum(next, this.ctx, { period: 0, accSpend: 0n }),
+      // A rule instance that stays keeps its count; only a new one starts
+      // empty, as its publish requires.
+      newDatum: vaultDatum(next, this.ctx, hashOf(ns.rule) === this.ruleHash ? v.state : { period: 0, accSpend: 0n }),
       admin: { kind: "key", hash: this.deployment.owner },
       registerScripts: [ns.rule, ns.allowList, ns.feeCap].filter((x) => !oldHashes.has(hashOf(x))),
       deregisterScripts: [s.rule, s.allowList, s.feeCap].filter((x) => !newHashes.has(hashOf(x))),

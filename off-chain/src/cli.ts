@@ -4,7 +4,7 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { trailCsv, trailRows, vaultSpends } from "./history.js";
+import { trailCsv, trailFileName, trailRows, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
   type ChainProvider,
@@ -219,13 +219,8 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     // fleet running, so it is refused while the fleet is frozen or a change
     // (a freeze among them) is pending: only unfreeze resumes the agents.
     const fleet = new Fleet({ ...c.input, wallet: owner }, fleetOf(d));
-    const current = await fleet.read();
-    if (current.frozen) throw new Error("The fleet is frozen: unfreeze it before adding an agent");
-    if (current.pending) throw new Error("A fleet change is pending: apply it before adding an agent");
-    if (!current.members.includes(agentKey)) {
-      const members = [...current.members, agentKey];
-      await proposeAndApply(c, d, `fleet adds agent ${name}`, () => fleet.proposeMembers(members), (p) => fleet.applyPending(undefined, p.value));
-    }
+    const add = await fleet.proposeAddMember(agentKey);
+    if (add) await proposeAndApply(c, d, `fleet adds agent ${name}`, async () => add, (p) => fleet.applyPending(undefined, p.value));
 
     // The seed is chosen now: the fleet transactions above spent the owner's UTxOs.
     const plan = await planVault({ ...c.input, ownerWallet: owner }, {
@@ -279,20 +274,25 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   },
 
   /**
-   * trail <name> [dir]: the vault's disbursement trail, every confirmed spend
-   * read from the chain, written as trail-<name>.csv and trail-<name>.json
-   * (default directory: trails/<network>).
+   * trail <name> [dir]: the vault's disbursement trail, every confirmed
+   * disbursement from the vault read from the chain, written as CSV and JSON
+   * (default directory: trails/<network>). A refill names the float as its
+   * payee; what the agent later buys from the float is not in the vault's
+   * trail. The JSON says whether the reading could be checked as complete.
    */
   async trail(c, [name, dir]) {
     if (!name) throw new Error("usage: trail <name> [dir]");
     const d = record(c);
     const vault = vaultOf(c, d, name);
-    const rows = trailRows(name, await vaultSpends(vault, d.protocol.treasury));
+    const history = await vaultHistory(vault, d.protocol.treasury);
+    const rows = trailRows(name, history.spends);
     const out = dir ?? `trails/${deploymentName(c.env)}`;
+    const file = `${out}/${trailFileName(name)}`;
     mkdirSync(out, { recursive: true });
-    writeFileSync(`${out}/trail-${name}.csv`, trailCsv(rows));
-    writeFileSync(`${out}/trail-${name}.json`, `${JSON.stringify(rows, null, 2)}\n`);
-    console.log(`${rows.length} spend(s) of ${name} written to ${out}/trail-${name}.csv and .json`);
+    writeFileSync(`${file}.csv`, trailCsv(rows));
+    writeFileSync(`${file}.json`, `${JSON.stringify({ vault: name, complete: history.complete, gaps: history.gaps, rows }, null, 2)}\n`);
+    console.log(`${rows.length} disbursement(s) of ${name} written to ${file}.csv and .json`);
+    if (!history.complete) console.log(`Not checked as complete:\n  ${history.gaps.join("\n  ")}`);
   },
 
   async status(c) {
@@ -357,15 +357,27 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async pending(c) {
     const d = record(c);
     const dir = pendingDir(d);
-    const files = existsSync(dir) ? readdirSync(dir).filter((f) => isPendingId(f.replace(/\.json$/, ""))) : [];
-    if (files.length === 0) return console.log("No refills waiting for a co-sign.");
+    const ids = existsSync(dir)
+      ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter(isPendingId)
+      : [];
+    if (ids.length === 0) return console.log("No refills waiting for a co-sign.");
     const now = await chainTime(c.provider);
-    for (const f of files) {
-      const p = JSON.parse(readFileSync(`${dir}/${f}`, "utf-8")) as PendingCosign;
-      const v = d.vaults.find((x) => x.name === p.vault);
-      const amount = v ? showBudget(v, BigInt(p.amount)) : `${p.amount} ${p.unit}`;
-      const state = now >= p.validUntil ? "EXPIRED (the agent must ask again)" : `valid until ${new Date(p.validUntil).toISOString()}`;
-      console.log(`  ${p.id}: ${p.vault} refill ${amount} plus fee ${p.fee}, ${state}`);
+    // Each row is listed by its file name, the id `cosign` takes; a file that
+    // cannot be read, or names another transaction, is marked on its own row.
+    for (const id of ids) {
+      try {
+        const p = JSON.parse(readFileSync(`${dir}/${id}.json`, "utf-8")) as PendingCosign;
+        if (p.id !== id || p.txHash !== id) {
+          console.log(`  ${id}: names another transaction inside; do not co-sign it`);
+          continue;
+        }
+        const v = d.vaults.find((x) => x.name === p.vault);
+        const amount = v ? showBudget(v, BigInt(p.amount)) : `${p.amount} ${p.unit}`;
+        const state = now >= p.validUntil ? "EXPIRED (the agent must ask again)" : `valid until ${new Date(p.validUntil).toISOString()}`;
+        console.log(`  ${id}: ${p.vault} refill ${amount} plus fee ${p.fee}, ${state}`);
+      } catch (err) {
+        console.log(`  ${id}: unreadable (${(err as Error).message}); do not co-sign it`);
+      }
     }
   },
 
