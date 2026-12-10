@@ -7,6 +7,7 @@ import {
   chainTime,
   contextOf,
   type DeploymentRecord,
+  feeCarrierLovelace,
   feesByAsset,
   Fleet,
   fleetOf,
@@ -109,19 +110,19 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, s
   const list = h("ul", { class: "txs" });
   for (const sp of [...spends].reverse().slice(0, 6)) {
     const to = sp.recipients
-      .map((r) => (r.address === v.float ? "float" : v.sellers.includes(r.address) ? `seller ${short(r.address)}` : short(r.address)))
+      .map((a) => (a === v.float ? "float" : v.sellers.includes(a) ? `seller ${short(a)}` : short(a)))
       .join(", ");
     list.append(
       h(
         "li",
         {},
         h("a", { href: explorer(sp.txHash), target: "_blank", rel: "noreferrer" }, short(sp.txHash)),
-        ` ${show(sp.outflow)} to ${to}${sp.time ? `, ${when(sp.time)}` : ""}`,
+        ` ${show(sp.payout)} to ${to}, fee ${show(sp.fee)}${sp.time ? `, ${when(sp.time)}` : ""}`,
       ),
     );
   }
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
-  card.append(h("h4", {}, "Recent spends (fee included)"), list);
+  card.append(h("h4", {}, "Recent spends"), list);
   return card;
 }
 
@@ -136,18 +137,28 @@ async function feesPanel(d: DeploymentRecord, spendsByVault: Map<string, VaultSp
     const parts = [...feesByAsset(spends)].map(([unit, q]) => amountOf(unit, q)).join(" + ");
     rows.append(h("li", {}, `${name}: ${spends.length} spend(s), ${parts}`));
   }
+  const carrier = feeCarrierLovelace(all);
   const headline = total.size === 0 ? ada(0n) : [...total].map(([unit, q]) => amountOf(unit, q)).join(" + ");
   return h(
     "section",
     { class: "card" },
     h("h2", {}, "Protocol fees earned"),
     h("p", { class: "big" }, headline),
-    h("p", { class: "muted" }, `Every confirmed agent spend's tagged fee output, ${all.length} in all, whether or not the treasury has moved it since.`),
+    h(
+      "p",
+      { class: "muted" },
+      `Every confirmed agent spend's tagged fee output, ${all.length} in all, counted in each vault's budget asset, whether or not the treasury has moved it since.`,
+      carrier > 0n ? ` Token-vault fee outputs also carried ${ada(carrier)} of minimum ADA from the agents' floats.` : "",
+    ),
     rows,
     h(
       "p",
       {},
-      `Fee: ${fee.current.rateBps / 100}% with a ${ada(fee.current.floor)} floor (ceilings in code: 1% and 1 ADA).`,
+      `Fee: ${fee.current.rateBps / 100}% of each refill, at least ${ada(fee.current.floor)} for ADA vaults`,
+      fee.current.tokenFloors.length > 0
+        ? ` and ${fee.current.tokenFloors.map((t) => amountOf(t.unit, t.floor)).join(", ")} for those token vaults`
+        : "",
+      `, paid in the vault's own asset (ceilings in code: 1% and 1 ADA; each token vault caps its own floor).`,
       fee.pending ? ` Pending change to ${fee.pending.value.rateBps / 100}% from ${when(fee.pending.applyAfter)}.` : "",
     ),
   );
