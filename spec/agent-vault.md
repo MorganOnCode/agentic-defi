@@ -1,0 +1,174 @@
+# Agent vault (devex-hackathon)
+
+A budget account for AI agents: give your agent a budget, not your wallet.
+
+An **operator** (a developer or small team whose AI agents spend the team's
+money) puts funds in one **vault** per agent. The agent holds its own key and a
+small hot **float**. It refills the float from the vault, or pays an approved
+recipient directly, inside limits the chain enforces. The operator can stop
+every agent with one switch and can always close a vault and take the funds
+back. Each agent refill pays a small **protocol fee** to the protocol treasury.
+
+The vault is the ContractsLibrary smart wallet, unmodified. This project adds
+one own script, the **agent rule**, which every vault runs on every spend.
+
+## Actors
+
+| Actor | Holds | Can do |
+|---|---|---|
+| Owner (operator) | An Ed25519 key: the wallet admin and the fleet Settings authority | Create, fund, reconfigure, freeze and close vaults; co-sign large spends |
+| Agent | An Ed25519 key per vault, and the float address | Spend from its own vault inside the rule; spend its float freely |
+| Seller | An address on the vault's allow-list | Receive payments |
+| Protocol | The key that governs the protocol Settings instance, and the treasury address | Propose a new fee config, which applies only after the Settings delay and only below the ceilings |
+
+## Assets and on-chain objects
+
+- **Vault**: a ContractsLibrary smart wallet UTxO identified by its NFT, minted
+  once from a seed UTxO. Admin: the owner's key. Its datum lists the delegated
+  spender scripts below.
+- **Fleet Settings**: a ContractsLibrary Settings instance (untyped variant)
+  whose `current` value is the wallet's `WalletConfig { members, threshold }`.
+  All of an owner's vaults read it. `members` lists the fleet's agent keys;
+  `threshold` is 1 while the fleet runs.
+- **Protocol Settings**: a second Settings instance, governed by the protocol,
+  whose `current` value is `FeeConfig { treasury, rate_bps, floor }`. Its
+  `apply_delay` is a parameter of that Settings script.
+- **Treasury**: the address in `FeeConfig.treasury`.
+
+## Scripts every vault spend runs
+
+| Script | Source | Checks |
+|---|---|---|
+| `smart_wallet` | ContractsLibrary, unmodified | M-of-N floor from fleet Settings; every listed spender runs; the vault survives with no gain in value |
+| `full_recipient_allow_list` | ContractsLibrary, unmodified | Every output not at the vault goes to an allowed address (the float, the treasury, approved sellers); no hidden outflows |
+| `fee_cap` | ContractsLibrary, unmodified | The transaction fee is at most a set amount |
+| `agent_rule` | This project (`on-chain/validators/agent_rule.ak`) | The four rules below |
+
+Owner actions never run the spender scripts: `Deposit` runs only depositors
+(none here), and `UpdatePermissions` and `Close` need only the admin key. So
+the owner never pays the protocol fee.
+
+## The agent rule
+
+One withdraw-0 script per vault, parameterised by `AgentRule`:
+
+| Parameter | Meaning |
+|---|---|
+| `wallet`, `wallet_token_name` | The vault it guards |
+| `agent` | The agent's key hash |
+| `expires_at` | POSIX ms; the agent key cannot spend after it |
+| `owner` | The owner's key hash, for co-signs |
+| `cosign_above` | Largest outflow of one spend without the owner's signature |
+| `budget_policy`, `budget_name` | The budget asset; empty means ADA |
+| `interval`, `max_spend` | Period length (ms) and budget per period |
+| `fee_settings_policy`, `fee_settings_token` | The protocol Settings instance |
+
+State, in the wallet datum's `spenders` map under the rule's own hash:
+`BudgetState { period, acc_spend }`, starting at `{ 0, 0 }` (checked when the
+script is registered).
+
+The four rules live in one script on purpose. The owner can remove any
+delegated script with `UpdatePermissions`; a fee in a separate script could be
+dropped while the limits stay. Here, no fee means no limits.
+
+### Rule 1: agent key and expiry
+
+- The agent's key is among the transaction's signers.
+- The validity range has finite bounds and ends no later than `expires_at`
+  (strictly before it when the upper bound is inclusive).
+
+### Rule 2: budget per period
+
+On the library's `lovelace_spending_period_limit` pattern, for any one asset:
+
+- `outflow` is the vault's net outflow of the budget asset: its NFT-bearing
+  input minus its NFT-bearing outputs. It includes the protocol fee when the
+  vault pays it.
+- Periods are `[start, end)` buckets at fixed multiples of `interval`. Both
+  validity bounds must fall in one period, whose end is `period`.
+- `period >= state.period`: a spend dated in an earlier period than the stored
+  one fails (no backdating).
+- Spent so far is `state.acc_spend` when `state.period == period`, else 0.
+  Spent so far plus `outflow` must be at most `max_spend`, and the new state
+  must be exactly `{ period, spent so far + outflow }`.
+
+### Rule 3: owner co-sign
+
+- If `outflow > cosign_above`, the owner's key must also sign.
+
+### Rule 4: protocol fee
+
+- The rule reads `FeeConfig` from the protocol Settings reference input. A
+  missing or malformed config fails the spend, and so do values above the
+  ceilings in code: `rate_bps <= 100` (1%) and `floor <= 1_000_000` (1 ADA).
+- The fee output is the output at `treasury` whose inline datum is the vault's
+  script hash. That tag stops two vault spends in one transaction from both
+  counting one fee output.
+- `base = outflow - (budget asset in the fee output)`, the amount paid out
+  besides the fee. The rate part is `ceil(base * rate_bps / 10_000)`.
+- ADA budget: the fee output holds at least `max(floor, rate part)` lovelace.
+- Token budget: the two parts have no common unit on-chain, so the fee output
+  holds at least `floor` lovelace and at least the rate part in the token.
+
+In practice the ledger's minimum output value (about 1.1 ADA for a tagged
+output) is above the 1 ADA floor ceiling, so the treasury receives at least
+that much per refill whatever the config says.
+
+## Fleet freeze
+
+The owner proposes, then applies, a fleet Settings value whose `threshold` is
+higher than the number of members. From the next spend on, every vault's
+M-of-N floor fails, so no agent can spend. The owner can still close any vault:
+`Close` checks only the admin. Unfreezing sets `threshold` back to 1.
+
+The owner chooses the fleet Settings delay when launching it; 0 lets a freeze
+apply as soon as its proposal window closes.
+
+## Transactions
+
+| Transaction | Signed by | Scripts run | Fee to treasury |
+|---|---|---|---|
+| Launch fleet Settings | Owner | Settings mint | No |
+| Create vault (mint NFT, register the three spenders) | Owner | Wallet mint, spender `publish` | No |
+| Deposit | Anyone | Wallet `Deposit` | No |
+| Refill the float, or pay an allowed seller | Agent (plus owner above `cosign_above`) | Wallet `Spend`, all spenders | Yes |
+| Freeze or unfreeze the fleet | Owner | Settings propose, then apply | No |
+| Change limits (swap rule instance) | Owner | Wallet `UpdatePermissions`, publish and unregister | No |
+| Close vault | Owner | Wallet `Close` and burn, spender unregistration | No |
+| Change fee config | Protocol | Settings propose, then apply after the delay | No |
+
+## Invariants
+
+1. Only the vault's own agent key, before expiry, can move funds out of the
+   vault without the owner.
+2. Per period, the vault pays out at most `max_spend` of the budget asset,
+   fee included.
+3. A single spend above `cosign_above` needs the owner's signature.
+4. Every agent spend pays the treasury at least what the fee config asks, in an
+   output tagged to that vault.
+5. The protocol cannot raise the fee above the ceilings, cannot change it
+   faster than the Settings delay, and cannot move or freeze vault funds.
+6. The owner can always close a vault and take all its funds back, whatever
+   state the fee config is in.
+
+## Threat model
+
+**The loss limit.** A hijacked agent key takes at most the float plus
+`max_spend` each period, until the key expires or the owner freezes the fleet.
+With a 7-day key, a 10 ADA float and a 50 ADA daily budget, that is at most
+360 ADA in all. Payments to sellers must also be on the allow-list, so a
+thief can only route vault funds to the float, the treasury or approved
+sellers.
+
+**Not protected:**
+
+- **The float.** It is an ordinary key-held address. Anything in it is the
+  agent's to spend; this is why it should stay small.
+- **A stolen owner (admin) key.** The admin can close a vault and send
+  everything anywhere; no rule runs. The admin key must be kept offline.
+- **A closed or broken fee config.** If the protocol closes its Settings
+  instance or sets values above the ceilings, agent spends fail until it is
+  fixed. Funds are never stuck: the owner's `Close` does not read it.
+- **Post-quantum attackers.** All keys are Ed25519.
+- **Unaudited code.** The ContractsLibrary is a preview release, and this rule
+  has not been audited.
