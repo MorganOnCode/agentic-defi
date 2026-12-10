@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 
 // The console is static except for two local files the operator's own machine
@@ -64,18 +64,28 @@ function localFiles(): Plugin {
   };
 }
 
-export default defineConfig({
-  envDir: root,
-  envPrefix: ["DEMETER_", "BLOCKFROST_", "KOIOS_", "CARDANO_NETWORK"],
-  plugins: [nodePolyfills({
-      include: ["buffer", "crypto", "stream", "util", "events", "process"],
-      // With globals on, the plugin rewrites imports in the linked ../off-chain
-      // package's files to its shims, which then resolve from
-      // off-chain/node_modules where the plugin is not installed and the build
-      // fails. src/globals.ts sets the globals instead.
-      globals: { Buffer: false, global: false, process: false },
-    }), localFiles()],
-  server: { port: Number(process.env.FRONTEND_PORT ?? 5173), host: "127.0.0.1" },
-  build: { target: "es2022" },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+// Provider keys reach only the console the local dev server serves (`just
+// frontend`): they are named one by one, never by prefix, and a production
+// build embeds none of them, so a built bundle reads the public Koios API.
+const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
+
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, root, "");
+  const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};
+  return {
+    envDir: root,
+    envPrefix: ["CARDANO_NETWORK"],
+    define: { __PROVIDER_KEYS__: JSON.stringify(keys) },
+    plugins: [nodePolyfills({
+        include: ["buffer", "crypto", "stream", "util", "events", "process"],
+        // With globals on, the plugin rewrites imports in the linked ../off-chain
+        // package's files to its shims, which then resolve from
+        // off-chain/node_modules where the plugin is not installed and the build
+        // fails. src/globals.ts sets the globals instead.
+        globals: { Buffer: false, global: false, process: false },
+      }), localFiles()],
+    server: { port: Number(process.env.FRONTEND_PORT ?? 5173), host: "127.0.0.1" },
+    build: { target: "es2022" },
+    optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  };
 });
