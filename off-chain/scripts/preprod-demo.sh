@@ -42,11 +42,11 @@ cli status
 # The research agent buys three calls from the paid API, refilling itself.
 # The seller and the agent get no operator key, inherited or read: the seller
 # only its address, the agent only its own key.
-# In its own process group: npx starts the seller as a child, so stopping
-# only npx would leave the seller holding the port after the demo ends.
-setsid env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="$seller" npx tsx src/demo/seller.ts > seller.log 2>&1 &
+# Node itself runs the seller (tsx as a loader, not a launcher that starts it
+# as a child), so the PID below is the seller's and stopping it frees the port.
+env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="$seller" node --import tsx src/demo/seller.ts > seller.log 2>&1 &
 seller_pid=$!
-trap 'kill -TERM -- -$seller_pid 2>/dev/null || true; rm -f "$last"' EXIT
+trap 'kill $seller_pid 2>/dev/null || true; rm -f "$last"' EXIT
 # Pay only once our seller answers on the port with our address.
 for _ in $(seq 1 30); do
   payto=$(curl -s http://127.0.0.1:4402/quote | grep -o '"payTo":"[^"]*"' | cut -d'"' -f4 || true)
