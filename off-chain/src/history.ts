@@ -1,6 +1,6 @@
-import { type Asset, deserializeAddress, networkConfig, type UTxO } from "@meshsdk/core";
+import { type Asset, deserializeAddress, deserializeDatum, networkConfig, type UTxO } from "@meshsdk/core";
 
-import { decodeBudgetState, unitOf, type Vault } from "./vault.js";
+import { unitOf, type Vault } from "./vault.js";
 
 // A vault's spend history, read back from the chain: the transactions that
 // took the vault's NFT-bearing output and left a smaller one, with what they
@@ -21,8 +21,8 @@ export type VaultSpend = {
    * Where the payout went: the addresses paid besides the vault, the fee
    * output and the float; the float alone when nothing else was paid (a
    * refill). Empty when that cannot be told: when the transaction also pays a
-   * script address or the treasury besides this vault's own outputs, as a
-   * joint spend of two vaults does. Amounts are left out: the outputs also
+   * script address or the treasury besides this vault's own outputs (a joint
+   * spend of two vaults does, and so may a payment to a script). Amounts are left out: the outputs also
    * carry the float's change.
    */
   recipients: string[];
@@ -35,15 +35,26 @@ export type VaultSpend = {
   feeCarrierLovelace: bigint;
   /**
    * The vault's spend counted in that period after this spend, read from the
-   * continuation's rule state; absent when the state was written by an
-   * earlier rule instance (before a limits change).
+   * rule state that transaction wrote; absent when that datum holds none.
    */
   budgetUsed?: bigint;
   /**
-   * Who signed, as the on-chain rule requires for it to be accepted: the
-   * agent always, and the owner too above the co-sign amount.
+   * Whose signatures the rule required for the spend to be accepted: the
+   * agent's always, and the owner's too above the co-sign amount. The owner
+   * part is known only for spends under the vault's current rule instance,
+   * whose co-sign amount this client knows; for earlier instances (before a
+   * limits change) it is "unknown".
    */
-  signers: ("agent" | "owner")[];
+  ownerRequired: boolean | "unknown";
+};
+
+/** A vault's spends and whether the reading could be checked as complete. */
+export type VaultHistory = {
+  spends: VaultSpend[];
+  /** True when every check below passed; the export says so either way. */
+  complete: boolean;
+  /** What could not be checked or was missing, for people to read. */
+  gaps: string[];
 };
 
 const quantity = (amount: Asset[], unit: string) =>
@@ -65,6 +76,18 @@ export function feeTagCbor(walletHash: string): string {
  * serves, spent or not.
  */
 export async function vaultSpends(vault: Vault, treasury: string): Promise<VaultSpend[]> {
+  return (await vaultHistory(vault, treasury)).spends;
+}
+
+/**
+ * `vaultSpends` with a completeness check, for the disbursement trail. A
+ * provider can return a partial address history or an empty transaction on a
+ * failed page; the reading is complete only when every transaction read had
+ * outputs and the chain of NFT outputs found ends at the vault's current
+ * output. A closed vault's last link is not checked against its close.
+ */
+export async function vaultHistory(vault: Vault, treasury: string): Promise<VaultHistory> {
+  const gaps: string[] = [];
   const nft = vault.nftUnit;
   const unit = unitOf(vault.deployment.budget);
   const float = vault.deployment.float;
@@ -76,10 +99,13 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
   );
   const spends: VaultSpend[] = [];
   let held: bigint | undefined;
+  let lastLink: string | undefined;
   for (const tx of txs) {
     const outputs = await vault.input.provider.fetchUTxOs(tx.hash);
+    if (outputs.length === 0) gaps.push(`transaction ${tx.hash} came back without outputs`);
     const after = outputs.find(holdsNft);
     if (!after) continue;
+    lastLink = tx.hash;
     const now = quantity(after.output.amount, unit);
     const outflow = held === undefined ? 0n : held - now;
     held = now;
@@ -99,19 +125,38 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
       recipients: ambiguous ? [] : others.length > 0 ? others : paid.filter((a) => a === float),
       fee,
       feeCarrierLovelace: unit === "lovelace" ? 0n : quantity(feeOut.output.amount, "lovelace"),
-      budgetUsed: budgetUsedIn(after, vault.ruleHash),
-      signers: outflow > vault.deployment.cosignAbove ? ["agent", "owner"] : ["agent"],
+      ...ruleStateIn(after, vault.ruleHash, outflow, vault.deployment.cosignAbove),
     });
   }
-  return spends;
+  const current = await vault.read();
+  if (current && current.utxo.input.txHash !== lastLink) {
+    gaps.push("the vault's current output is not the last one read: the history is missing transactions");
+  }
+  if (!current) gaps.push("the vault is closed: the end of its history is not checked");
+  return { spends, complete: gaps.length === 0, gaps };
 }
 
-function budgetUsedIn(u: UTxO, ruleHash: string): bigint | undefined {
+/**
+ * The rule state a vault output's datum holds: the first spender's entry, as
+ * vaults list their rule first. Its key is the rule instance that wrote it.
+ */
+function ruleStateIn(
+  u: UTxO,
+  currentRule: string,
+  outflow: bigint,
+  cosignAbove: bigint,
+): Pick<VaultSpend, "budgetUsed" | "ownerRequired"> {
+  type Json = { fields?: Json[]; map?: { k: Json; v: Json }[]; bytes?: string; int?: number | bigint };
   try {
-    return u.output.plutusData ? decodeBudgetState(u.output.plutusData, ruleHash).accSpend : undefined;
+    const entry = deserializeDatum<Json>(u.output.plutusData!).fields?.[0]?.map?.[0];
+    const acc = entry?.v.fields?.[1]?.int;
+    return {
+      budgetUsed: acc === undefined ? undefined : BigInt(acc),
+      ownerRequired: entry?.k.bytes === currentRule ? outflow > cosignAbove : "unknown",
+    };
   } catch {
-    // Written by another rule instance: this one's state is not in it.
-    return undefined;
+    // Not a wallet datum this client can read.
+    return { budgetUsed: undefined, ownerRequired: "unknown" };
   }
 }
 
@@ -148,7 +193,7 @@ export type TrailRow = {
   amount: string;
   fee: string;
   budgetUsed: string;
-  signedBy: string;
+  signersRequired: string;
 };
 
 /** The trail rows of a vault's spends: every value as text, ready for CSV or JSON. */
@@ -157,19 +202,33 @@ export function trailRows(vaultName: string, spends: VaultSpend[]): TrailRow[] {
     vault: vaultName,
     time: s.time === undefined ? "" : new Date(s.time).toISOString(),
     transaction: s.txHash,
-    payee: s.recipients.length === 0 ? "joint spend" : s.recipients.join(" "),
+    payee: s.recipients.length === 0 ? "undetermined" : s.recipients.join(" "),
     unit: s.unit,
     amount: s.payout.toString(),
     fee: s.fee.toString(),
     budgetUsed: s.budgetUsed === undefined ? "" : s.budgetUsed.toString(),
-    signedBy: s.signers.join("+"),
+    signersRequired: s.ownerRequired === "unknown" ? "agent; owner unknown" : s.ownerRequired ? "agent+owner" : "agent",
   }));
 }
 
-const TRAIL_COLUMNS: (keyof TrailRow)[] = ["vault", "time", "transaction", "payee", "unit", "amount", "fee", "budgetUsed", "signedBy"];
+const TRAIL_COLUMNS: (keyof TrailRow)[] = ["vault", "time", "transaction", "payee", "unit", "amount", "fee", "budgetUsed", "signersRequired"];
 
-/** RFC 4180 CSV of trail rows, with a header line. */
+/**
+ * RFC 4180 CSV of trail rows, with a header line. A cell a spreadsheet would
+ * read as a formula (starting with =, +, -, @, tab or carriage return) is
+ * prefixed with an apostrophe so it stays text; JSON keeps the original.
+ */
 export function trailCsv(rows: TrailRow[]): string {
-  const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const text = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+  const cell = (raw: string) => {
+    const v = text(raw);
+    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
   return [TRAIL_COLUMNS.join(","), ...rows.map((r) => TRAIL_COLUMNS.map((c) => cell(r[c])).join(","))].join("\r\n") + "\r\n";
+}
+
+/** A vault name as a file name part: letters, digits, dot, dash and underscore only. */
+export function trailFileName(vaultName: string): string {
+  // No separator survives, so the name stays inside the chosen directory.
+  return `trail-${vaultName.replace(/[^A-Za-z0-9._-]/g, "_")}`;
 }

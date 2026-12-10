@@ -19,12 +19,14 @@ import {
   periodEnd,
   ProtocolFee,
   trailCsv,
+  trailFileName,
   trailRows,
   unitOf,
   Vault,
   type VaultDeployment,
   type VaultSpend,
-  vaultSpends,
+  type VaultHistory,
+  vaultHistory,
   verifyPending,
 } from "agentic-defi-off-chain";
 
@@ -37,9 +39,11 @@ import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPar
 
 const env = import.meta.env as Record<string, string | undefined>;
 const network = (env.CARDANO_NETWORK ?? "preprod").trim() as "preprod" | "preview" | "mainnet";
-const demeterKey = (env.DEMETER_API_KEY ?? "").trim();
-const blockfrostKey = (env.BLOCKFROST_PROJECT_ID ?? "").trim();
-const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
+// Set by vite.config.ts for the local dev server only; empty in a built bundle.
+declare const __PROVIDER_KEYS__: Partial<Record<"DEMETER_API_KEY" | "BLOCKFROST_PROJECT_ID" | "KOIOS_API_KEY", string>>;
+const demeterKey = __PROVIDER_KEYS__.DEMETER_API_KEY ?? "";
+const blockfrostKey = __PROVIDER_KEYS__.BLOCKFROST_PROJECT_ID ?? "";
+const koiosKey = __PROVIDER_KEYS__.KOIOS_API_KEY ?? "";
 
 // The same order as the CLI: Demeter, then Blockfrost, then Koios.
 const provider = demeterKey
@@ -77,12 +81,36 @@ let wallet: ConnectedWallet | null = null;
 const status = h("p", { class: "status", role: "status" });
 const say = (text: string) => (status.textContent = text);
 
-async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, spends: VaultSpend[]): Promise<HTMLElement> {
+/**
+ * The disbursement trail download, as the CLI's `just trail` writes it: every
+ * confirmed disbursement from the vault (a refill names the float), with a
+ * note when the reading could not be checked as complete.
+ */
+function trailDownload(name: string, history: VaultHistory): HTMLElement {
+  const download = h("button", { type: "button" }, "Download disbursement trail (CSV)");
+  if (history.spends.length === 0) download.setAttribute("disabled", "");
+  download.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([trailCsv(trailRows(name, history.spends))], { type: "text/csv" }));
+    const a = h("a", { href: url, download: `${trailFileName(name)}.csv` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  return h(
+    "div",
+    {},
+    download,
+    history.complete ? "" : h("p", { class: "muted" }, `Not checked as complete: ${history.gaps.join("; ")}.`),
+  );
+}
+
+async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, history: VaultHistory): Promise<HTMLElement> {
+  const spends = history.spends;
   const vault = new Vault(input, v, contextOf(d));
   const state = await vault.read();
   const card = h("section", { class: "card agent" }, h("h3", {}, v.name));
   if (!state) {
-    card.append(h("p", { class: "muted" }, "Closed by the owner."));
+    // A closed vault keeps its trail: the treasury's record outlives it.
+    card.append(h("p", { class: "muted" }, "Closed by the owner."), trailDownload(v.name, history));
     return card;
   }
   const unit = unitOf(v.budget);
@@ -118,7 +146,7 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, s
   for (const sp of [...spends].reverse().slice(0, 6)) {
     const to =
       sp.recipients.length === 0
-        ? "a joint spend"
+        ? "a recipient not determined"
         : sp.recipients.map((a) => (a === v.float ? "float" : v.sellers.includes(a) ? `seller ${short(a)}` : short(a))).join(", ");
     list.append(
       h(
@@ -130,16 +158,7 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, s
     );
   }
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
-  // The disbursement trail: every confirmed spend, as the CLI's `just trail` writes it.
-  const download = h("button", { type: "button" }, "Download spend trail (CSV)");
-  if (spends.length === 0) download.setAttribute("disabled", "");
-  download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([trailCsv(trailRows(v.name, spends))], { type: "text/csv" }));
-    const a = h("a", { href: url, download: `trail-${v.name}.csv` });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-  card.append(h("h4", {}, "Recent spends"), list, download);
+  card.append(h("h4", {}, "Recent spends"), list, trailDownload(v.name, history));
   return card;
 }
 
@@ -309,23 +328,24 @@ async function render(): Promise<void> {
   }
   const d = parseDeployment(await res.text());
   const now = await chainTime(provider);
-  const spendsByVault = new Map(
+  const historyByVault = new Map(
     await Promise.all(
-      d.vaults.map(async (v) => [v.name, await vaultSpends(new Vault(input, v, contextOf(d)), d.protocol.treasury)] as const),
+      d.vaults.map(async (v) => [v.name, await vaultHistory(new Vault(input, v, contextOf(d)), d.protocol.treasury)] as const),
     ),
   );
+  const spendsByVault = new Map([...historyByVault].map(([name, x]) => [name, x.spends]));
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
     feesPanel(d, spendsByVault),
     pendingPanel(d, now),
-    ...d.vaults.map((v) => agentCard(d, v, now, spendsByVault.get(v.name) ?? [])),
+    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!)),
   ]);
   app.replaceChildren(
     h(
       "header",
       {},
       h("h1", {}, "devex-hackathon"),
-      h("p", { class: "tag" }, "Give your agent a budget, not your wallet."),
+      h("p", { class: "tag" }, "Give the agent a budget, not the treasury."),
       h("p", { class: "muted" }, `${network} via ${providerName}; chain time ${when(now)}`),
       walletBar(),
       status,

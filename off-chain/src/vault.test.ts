@@ -120,8 +120,8 @@ describe.runIf(hasBundledBlueprint())("vault datum", () => {
     expect(decodeBudgetState(cbor, ruleHash)).toEqual(state);
   });
 
-  // Review finding token-cap-roundtrip: a token vault's floor cap is a script
-  // parameter, so reading the record back must give the same vault script.
+  // A token vault's floor cap is a script parameter, so reading the record
+  // back must give the same vault script.
   it("keeps a token vault's script after the deployment record is saved and read back", () => {
     const tokenVault: VaultDeployment = {
       ...vault,
