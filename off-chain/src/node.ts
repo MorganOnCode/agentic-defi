@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { config as loadDotenv } from "dotenv";
@@ -180,10 +180,28 @@ export function loadDeployment(name: string): DeploymentRecord | null {
   return existsSync(path) ? parseDeployment(readFileSync(path, "utf-8")) : null;
 }
 
+/**
+ * Replace a file whole: write a private temporary file beside it, flush it to
+ * disk, then rename it over the old one, so an interrupted save leaves the
+ * previous file intact rather than a truncated one. The agent key file is the
+ * only copy of funded floats' keys.
+ */
+function replaceFile(path: string, content: string, mode = 0o600): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  const fd = openSync(tmp, "w", mode);
+  try {
+    writeFileSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
 function saveDeployment(d: DeploymentRecord): void {
   const path = deploymentPath(d.network);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, serializeDeployment(d));
+  replaceFile(path, serializeDeployment(d), 0o644);
 }
 
 const LOCK_FILE = "../deployments/.lock";
@@ -273,7 +291,7 @@ export function loadAgentKeys(): Record<string, string> {
 }
 
 function saveAgentKeys(keys: Record<string, string>): void {
-  writeFileSync(AGENT_KEYS_FILE, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o600 });
+  replaceFile(AGENT_KEYS_FILE, `${JSON.stringify(keys, null, 2)}\n`);
 }
 
 /** The key of agent `name`, made and saved first if there is none yet. */

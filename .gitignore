@@ -36,4 +36,6 @@ devnet/logs/
 devnet/yaci-cli.history
 # Spend trails the CLI exports (just trail)
 off-chain/trails/
-deployments/.cli.lock
+deployments/.lock
+deployments/*.tmp
+off-chain/.agent-keys.json.*.tmp
