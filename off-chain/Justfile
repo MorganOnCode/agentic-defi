@@ -1,10 +1,10 @@
-# Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
-# the Settings protocol's pause flag
+# Off-chain component (MeshJS + contracts-library, beta): the agent vault's
+# client, agent client, operator commands and demo agent and seller
 # Part of agentic-defi
 #
 # @meshsdk/core is pinned exactly in package.json, within the Mesh 2 peer
-# range of @contracts-library/meshjs, whose Settings parts src/settings.ts
-# builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
+# range of @contracts-library/meshjs, whose wallet and Settings parts
+# src/vault.ts builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
 # UTxOs for 10 s; a submit clears that cache as long as the wallet and the
 # contracts share one provider object (see src/node.ts). Otherwise a
 # transaction built right after another one spends UTxOs that one already
@@ -26,35 +26,76 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Status: the loaded blueprint, env readiness and the current Settings value.
+# Status: provider, fee config, fleet and every vault's budget, float and loss limit.
 dev: _install
     npm run start
 
-# Launch the Settings instance (pause_protocol = false), owned by your wallet's
-# key, and save it to settings.json. Gift cards are bound to it. <delay> is the
-# minimum ms between proposing a change and applying it.
-settings-init delay="0": _install
-    npx tsx src/cli.ts settings-init {{delay}}
+status: _install
+    npx tsx src/cli.ts status
 
-# Pause the protocol: propose pause_protocol = true, then apply it.
-pause: _install
-    npx tsx src/cli.ts pause
+# Owner, protocol and agent addresses with their balances (fund them first).
+wallets: _install
+    npx tsx src/cli.ts wallets
 
-# Unpause the protocol: propose pause_protocol = false, then apply it.
-unpause: _install
-    npx tsx src/cli.ts unpause
+# The protocol launches its fee Settings: rate in basis points, floor in
+# lovelace, and the delay a fee change must wait (ms). Treasury defaults to the
+# protocol wallet's address.
+protocol-init rate="50" floor="1000000" delay="86400000" treasury="": _install
+    npx tsx src/cli.ts protocol-init {{rate}} {{floor}} {{delay}} {{treasury}}
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# The owner launches the fleet Settings every vault reads its agents from.
+fleet-init: _install
+    npx tsx src/cli.ts fleet-init
 
-# Redeem the gift card produced by the create transaction <txhash>. Fails while
-# the protocol is paused.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# Create a vault for a new agent: budget per period (ADA), period (hours),
+# co-sign above (ADA), key lifetime (days), deposit (ADA), allowed sellers.
+vault-create name budget period cosign expiry deposit *sellers: _install
+    npx tsx src/cli.ts vault-create {{name}} {{budget}} {{period}} {{cosign}} {{expiry}} {{deposit}} {{sellers}}
+
+# The agent refills its float (queues a co-sign above the vault's limit).
+refill name ada: _install
+    npx tsx src/cli.ts refill {{name}} {{ada}}
+
+# The agent pays from its float, refilling it first when short.
+pay name to ada: _install
+    npx tsx src/cli.ts pay {{name}} {{to}} {{ada}}
+
+# Refills waiting for the owner's co-sign, and co-signing one.
+pending: _install
+    npx tsx src/cli.ts pending
+
+cosign id: _install
+    npx tsx src/cli.ts cosign {{id}}
+
+# Stop or restart every agent of the fleet.
+freeze: _install
+    npx tsx src/cli.ts freeze
+
+unfreeze: _install
+    npx tsx src/cli.ts unfreeze
+
+# The owner closes a vault and takes all of it back.
+close name: _install
+    npx tsx src/cli.ts close {{name}}
+
+# The protocol proposes a fee change, then applies it after the delay.
+fee-propose rate floor: _install
+    npx tsx src/cli.ts fee-propose {{rate}} {{floor}}
+
+fee-apply: _install
+    npx tsx src/cli.ts fee-apply
+
+# Build a refill without submitting it and show whether the rules accept it
+# ("expired" asks for a validity range past the key's expiry).
+try name ada flag="": _install
+    npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
+
+# The demo seller (HTTP 402) and the demo agent that buys from it.
+demo-seller: _install
+    npx tsx src/demo/seller.ts
+
+demo-agent name calls="3" url="http://localhost:4402/quote": _install
+    npx tsx src/demo/agent.ts {{name}} {{calls}} {{url}}
 
 clean:
     @rm -rf node_modules dist

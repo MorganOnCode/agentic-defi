@@ -1,7 +1,7 @@
 {
   "name": "agentic-defi-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for agentic-defi — importable as a library",
+  "description": "Off-chain client for the devex-hackathon agent vault on the ContractsLibrary smart wallet: vault, agent client, operator commands",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
