@@ -63,6 +63,13 @@ const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, 
 const explorer = (hash: string) =>
   `https://${network === "mainnet" ? "" : `${network}.`}cardanoscan.io/transaction/${hash}`;
 const ada = (l: bigint) => `${(Number(l) / 1e6).toLocaleString("en", { maximumFractionDigits: 2 })} ADA`;
+/** Lovelace as ADA to the last lovelace, for an amount about to be signed. */
+const exactAda = (l: bigint) => {
+  const sign = l < 0n ? "-" : "";
+  const abs = l < 0n ? -l : l;
+  const frac = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${sign}${abs / 1_000_000n}${frac ? `.${frac}` : ""} ADA`;
+};
 
 /** A quantity of `unit` for people: ADA for lovelace, else token units with the asset name. */
 function amountOf(unit: string, quantity: bigint): string {
@@ -189,7 +196,10 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
       const drip = new Drip(input, vault);
       const locks = await drip.locks(await vesting);
       if (locks.length === 0) {
-        box.replaceChildren(h("h4", {}, "Vesting drip"), h("p", { class: "muted" }, "No active drip lock feeds this vault (just drip-lock in off-chain/)."));
+        box.replaceChildren(
+          h("h4", {}, "Vesting drip"),
+          h("p", { class: "muted" }, "No active drip lock feeds this vault (just drip-lock in off-chain/). Forwarded so far: unknown from current locks."),
+        );
         return;
       }
       const s = dripSummary(locks, now);
@@ -200,15 +210,15 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
         button.setAttribute("disabled", "");
         try {
           const { built, amount } = await drip.crank(wallet.api);
-          if (!confirm(`This move transfers ${ada(amount)} from a drip lock into ${vault.deployment.name}. You pay only the network fee. Sign it?`)) {
+          if (!confirm(`This move transfers ${exactAda(amount)} from a drip lock into ${vault.deployment.name}. You pay only the network fee. Sign it?`)) {
             say("Drip move cancelled before signing.");
             button.removeAttribute("disabled");
             return;
           }
-          say(`Sign the move of ${ada(amount)} in your wallet…`);
+          say(`Sign the move of ${exactAda(amount)} in your wallet…`);
           await built.sign();
           await built.submit();
-          say(`Moved ${ada(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
+          say(`Moved ${exactAda(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
         } catch (err) {
           say(`Failed: ${(err as Error).message}`);
           button.removeAttribute("disabled");
@@ -219,6 +229,8 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
         h(
           "dl",
           {},
+          h("dt", {}, "Forwarded so far"),
+          h("dd", { class: "muted" }, "unknown from current locks"),
           h("dt", {}, "Held in them"),
           h("dd", {}, ada(s.locked)),
           h("dt", {}, "Ready to move"),

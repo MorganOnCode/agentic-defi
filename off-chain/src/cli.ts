@@ -494,10 +494,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const drip = new Drip(c.input, vaultOf(c, record(c), name));
     const now = await chainTime(c.provider);
     const locks = await drip.locks();
-    if (locks.length === 0) return console.log(`No active drip lock names ${name}'s forwarder (${drip.hash}).`);
+    if (locks.length === 0) {
+      return console.log(`No active drip lock names ${name}'s forwarder (${drip.hash}). Forwarded so far: unknown from current locks.`);
+    }
     const s = dripSummary(locks, now);
     console.log(
-      `Active locks: ${s.locks}, holding ${ada(s.locked)}.\n` +
+      `Active locks: ${s.locks}, holding ${ada(s.locked)}; forwarded so far: unknown from current locks.\n` +
         `Vested and ready: ${ada(s.ready)} (the next crank moves ${ada(s.nextCrank)}); not yet releasable: ${ada(s.waiting)}, until ${new Date(s.lastEnd).toISOString()}.`,
     );
     for (const l of locks) {

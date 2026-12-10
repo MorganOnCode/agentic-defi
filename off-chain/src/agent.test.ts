@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { queueRow } from "./agent.js";
 
-// The co-sign queue's per-row check (the review's pending-row boundary): a
-// file whose displayed fields are missing or unshowable is listed as unusable
-// on its own, so the CLI, the console and the agent's MCP server can list the
-// rest.
+// The co-sign queue's per-row check: a file whose displayed fields are
+// missing or unshowable is listed as unusable on its own, so one bad request
+// cannot hide the rest in the CLI, the console or the agent's MCP server.
 
 const ID = "ab".repeat(32);
 const good = {

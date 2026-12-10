@@ -140,14 +140,17 @@ export function releasable(lock: DripLock, now: number): bigint {
 
 /**
  * The figures of a vault's active locks at `now`, as the CLI and the console
- * show them, all read from the locks' current balances. What the drip has
- * already forwarded is not among them: a lock's datum says what was
- * scheduled, not what was deposited (a lock can start short, and a split
- * repeats the schedule on each part), and a fully claimed lock leaves no
- * output.
+ * show them, all read from the locks' current balances.
  */
 export type DripSummary = {
   locks: number;
+  /**
+   * What the drip has forwarded into the vault so far. Current locks cannot
+   * tell: a datum says what was scheduled, not what was deposited (a lock can
+   * start short, and a split repeats the schedule on each part), and a fully
+   * claimed lock leaves no output. So it is "unknown" here.
+   */
+  forwarded: bigint | "unknown";
   /** Lovelace in the active locks now. */
   locked: bigint;
   /** Vested and releasable now, over all active locks. */
@@ -172,7 +175,7 @@ export function dripSummary(locks: DripLock[], now: number): DripSummary {
     if (r > nextCrank) nextCrank = r;
     if (l.datum.endTime > lastEnd) lastEnd = l.datum.endTime;
   }
-  return { locks: locks.length, locked, ready, nextCrank, waiting: locked - ready, lastEnd };
+  return { locks: locks.length, forwarded: "unknown", locked, ready, nextCrank, waiting: locked - ready, lastEnd };
 }
 
 /** Every UTxO at the public vesting address: read once and shared by every vault's drip. */
@@ -224,8 +227,11 @@ export class Drip {
    */
   async lock(payer: TxWallet, lovelace: bigint, startTime: number, endTime: number, recoveryTime: number, locker: string): Promise<BuiltTx> {
     // The same bounds dripLockOf accepts: a lock outside them would hold ADA
-    // the client never shows or cranks (lockParts pads even a zero schedule).
-    if (lovelace <= 0n) throw new Error("A drip lock must schedule more than 0 ADA");
+    // the client never shows or cranks. Below the minimum, lockParts pads the
+    // output to it, so the treasury would commit more than it asked for.
+    if (lovelace < DRIP_MIN_CONTINUATION) {
+      throw new Error(`A drip lock must schedule at least ${DRIP_MIN_CONTINUATION} lovelace (1.5 ADA), the least a lock output holds`);
+    }
     const dated = [startTime, endTime, recoveryTime].every((t) => Number.isInteger(t) && Math.abs(t) <= Number(MAX_DATE_MS));
     if (!dated || !(startTime < endTime && endTime < recoveryTime)) {
       throw new Error("A drip lock needs dated times with start < end < recovery");

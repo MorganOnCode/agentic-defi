@@ -115,6 +115,7 @@ describe("dripSummary", () => {
     const b = lockOf(datum({ vesting: [{ policyId: "", assetName: "", total: 30n * ADA }], endTime: 200_000, recoveryTime: 300_000 }), 30n * ADA, 1);
     expect(dripSummary([a, b], now)).toEqual({
       locks: 2,
+      forwarded: "unknown",
       locked: 36n * ADA,
       ready: 11n * ADA,
       nextCrank: 9n * ADA,
