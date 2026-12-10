@@ -57,6 +57,11 @@ fleet-init: _ready
 vault-create name budget period cosign expiry deposit *sellers: _ready
     npx tsx src/cli.ts vault-create {{name}} {{budget}} {{period}} {{cosign}} {{expiry}} {{deposit}} {{sellers}}
 
+# Change a vault's limits (owner only): budget per period and co-sign amount
+# in its budget asset, optionally a new key lifetime (days) from now.
+vault-limits name budget cosign *expiry: _ready
+    npx tsx src/cli.ts vault-limits {{name}} {{budget}} {{cosign}} {{expiry}}
+
 # The agent refills its float (queues a co-sign above the vault's limit).
 refill name ada: _ready
     npx tsx src/cli.ts refill {{name}} {{ada}}

@@ -123,12 +123,12 @@ async function send(c: Ctx, built: BuiltTx, address?: string): Promise<string> {
 }
 
 /** Propose a Settings change, wait out its window, apply it. */
-async function proposeAndApply(
+async function proposeAndApply<P extends { built: BuiltTx; applyAfter: number }>(
   c: Ctx,
   d: DeploymentRecord,
   label: string,
-  propose: () => Promise<{ built: BuiltTx; applyAfter: number }>,
-  apply: () => Promise<BuiltTx>,
+  propose: () => Promise<P>,
+  apply: (proposed: P) => Promise<BuiltTx>,
 ): Promise<void> {
   const p = await propose();
   logTx(d, `${label} (propose)`, await send(c, p.built));
@@ -138,7 +138,7 @@ async function proposeAndApply(
     await new Promise((r) => setTimeout(r, 5000));
   }
   console.log("");
-  logTx(d, `${label} (apply)`, await send(c, await apply()));
+  logTx(d, `${label} (apply)`, await send(c, await apply(p)));
 }
 
 // ------------------------------------------------------------ commands
@@ -223,7 +223,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     if (current.pending) throw new Error("A fleet change is pending: apply it before adding an agent");
     if (!current.members.includes(agentKey)) {
       const members = [...current.members, agentKey];
-      await proposeAndApply(c, d, `fleet adds agent ${name}`, () => fleet.proposeMembers(members), () => fleet.applyPending());
+      await proposeAndApply(c, d, `fleet adds agent ${name}`, () => fleet.proposeMembers(members), (p) => fleet.applyPending(undefined, p.value));
     }
 
     // The seed is chosen now: the fleet transactions above spent the owner's UTxOs.
@@ -251,6 +251,30 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     plan.refs = refs.refs;
     saveDeployment(d);
     console.log(`Vault ${name}: ${vault.address}\n  agent float: ${float}\n  policy (wallet NFT): ${vault.walletHash}`);
+  },
+
+  /**
+   * vault-limits <name> <budget> <cosignAbove> [expiryDays]: change a vault's
+   * limits (budget per period and co-sign amount in its budget asset, and
+   * optionally a new key expiry from now). Owner only; the address and funds
+   * stay, and the new rule starts a fresh period count.
+   */
+  async "vault-limits"(c, [name, budget, cosign, expiryD]) {
+    if (!name || !budget || !cosign) throw new Error("usage: vault-limits <name> <budget> <cosignAbove> [expiryDays]");
+    const d = record(c);
+    const vault = vaultOf(c, d, name);
+    const old = vault.deployment;
+    const next: VaultDeployment = {
+      ...old,
+      maxSpend: toBudget(old, budget),
+      cosignAbove: toBudget(old, cosign),
+      expiresAt: expiryD ? (await chainTime(c.provider)) + Number(expiryD) * DAY : old.expiresAt,
+    };
+    const { built, deployment } = await vault.changeLimits(await ownerWallet(c), next);
+    const hash = await send(c, built, vault.address);
+    d.vaults = d.vaults.map((v) => (v.name === name ? deployment : v));
+    logTx(d, `vault ${name} limits changed`, hash);
+    console.log(`Vault ${name}: ${showBudget(next, next.maxSpend)} a period, co-sign above ${showBudget(next, next.cosignAbove)}, key until ${new Date(next.expiresAt).toISOString()}`);
   },
 
   async status(c) {
@@ -332,7 +356,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const path = pendingPath(d, id ?? "");
     const p = JSON.parse(readFileSync(path, "utf-8")) as PendingCosign;
-    const hash = await cosignAndSubmit(await ownerWallet(c), vaultOf(c, d, p.vault), p);
+    const hash = await cosignAndSubmit(await ownerWallet(c), vaultOf(c, d, p.vault), p, id!);
     await waitForTx(c.provider, hash);
     rmSync(path);
     logTx(d, `owner co-signed refill ${p.id}`, hash);
@@ -342,14 +366,14 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const start = Date.now();
     const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, fleetOf(d));
-    await proposeAndApply(c, d, "fleet frozen", () => fleet.proposeFreeze(), () => fleet.applyPending());
+    await proposeAndApply(c, d, "fleet frozen", () => fleet.proposeFreeze(), (p) => fleet.applyPending(undefined, p.value));
     console.log(`Frozen: every agent spend now fails (${((Date.now() - start) / 1000).toFixed(0)} s from the command).`);
   },
 
   async unfreeze(c) {
     const d = record(c);
     const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, fleetOf(d));
-    await proposeAndApply(c, d, "fleet unfrozen", () => fleet.proposeUnfreeze(), () => fleet.applyPending());
+    await proposeAndApply(c, d, "fleet unfrozen", () => fleet.proposeUnfreeze(), (p) => fleet.applyPending(undefined, p.value));
   },
 
   async close(c, [name]) {

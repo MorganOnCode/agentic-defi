@@ -47,6 +47,7 @@ import {
   walletMintParts,
   walletDatumToData,
   walletSpendParts,
+  walletUpdatePermissionsParts,
   type WalletDatum,
 } from "@contracts-library/meshjs";
 
@@ -634,6 +635,12 @@ async function withMinimumAda(input: ChainInput, parts: PartEntry[], label: stri
 export async function launchSettingsInstance(
   input: ChainInput & { wallet: TxWallet; current: Data; applyDelay: number },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
+  // The Settings validator trusts its delay parameter, so a negative one
+  // would let a change apply before it was announced. Zero is allowed: the
+  // fleet uses it so a freeze applies as soon as its proposal window closes.
+  if (!Number.isSafeInteger(input.applyDelay) || input.applyDelay < 0) {
+    throw new Error(`The change delay must be a whole number of milliseconds, 0 or more; got ${input.applyDelay}`);
+  }
   const builder = newBuilder(input);
   const { utxos: raw, changeAddress } = await builder.readPayer(input.wallet);
   const utxos = raw.map(toMeshUtxo);
@@ -656,6 +663,9 @@ export async function launchSettingsInstance(
 }
 
 /** One launched Settings instance: read it, propose a value, apply it. */
+/** One read of a Settings output: the UTxO and its decoded datum. */
+export type SettingsSnapshot = { utxo: UTxO; datum: ReturnType<typeof decodeSettingsDatum> };
+
 export class SettingsInstance {
   constructor(
     readonly input: ChainInput & { wallet?: TxWallet },
@@ -684,10 +694,17 @@ export class SettingsInstance {
    * Propose `value`, keeping the current value until applied. `current` must be
    * the current value as data (the library rewrites the datum from it).
    */
-  async propose(value: Data, current: Data, now?: number): Promise<{ built: BuiltTx; applyAfter: number }> {
+  async propose(
+    value: Data,
+    current: Data,
+    now?: number,
+    snapshot?: SettingsSnapshot,
+  ): Promise<{ built: BuiltTx; applyAfter: number }> {
     if (!this.input.wallet) throw new Error("A wallet holding the Settings key is needed");
     const validFrom = now ?? (await chainTime(this.input.provider));
-    const { utxo, datum } = await this.fetch();
+    // Build from the output the caller checked, when given: a newer one may
+    // hold a proposal the caller did not see and would replace.
+    const { utxo, datum } = snapshot ?? (await this.fetch());
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
@@ -709,10 +726,10 @@ export class SettingsInstance {
   }
 
   /** Make the pending proposal (`next`, as data) current. */
-  async apply(next: Data, current: Data, now?: number): Promise<BuiltTx> {
+  async apply(next: Data, current: Data, now?: number, snapshot?: SettingsSnapshot): Promise<BuiltTx> {
     if (!this.input.wallet) throw new Error("A wallet holding the Settings key is needed");
     const validFrom = now ?? (await chainTime(this.input.provider));
-    const { utxo, datum } = await this.fetch();
+    const { utxo, datum } = snapshot ?? (await this.fetch());
     const builder = newBuilder(this.input);
     return builder.build(
       await withMinimumAda(this.input, applyParts({
@@ -774,8 +791,8 @@ export class ProtocolFee extends SettingsInstance {
 
 /** The owner's fleet Settings: the vaults' `WalletConfig`, and the freeze switch. */
 export class Fleet extends SettingsInstance {
-  async read(): Promise<{ members: string[]; threshold: number; frozen: boolean; pending: { members: string[]; threshold: number; applyAfter: number } | null }> {
-    const { datum } = await this.fetch();
+  async read(snapshot?: SettingsSnapshot): Promise<FleetState> {
+    const { datum } = snapshot ?? (await this.fetch());
     const current = decodeWalletConfig(datum.current);
     const next = datum.next ? decodeWalletConfig(datum.next) : null;
     return {
@@ -785,13 +802,24 @@ export class Fleet extends SettingsInstance {
     };
   }
 
-  private async proposeConfig(members: string[], threshold: number, now?: number) {
-    const cur = await this.read();
-    return this.propose(
-      walletConfigToData({ members, threshold }),
-      walletConfigToData({ members: cur.members, threshold: cur.threshold }),
+  /**
+   * Propose `config` from one read of the Settings output: the checks a caller
+   * makes on `state` hold for the output the proposal spends. Returns the
+   * proposed value so the caller can apply exactly that.
+   */
+  private async proposeConfig(
+    snapshot: SettingsSnapshot,
+    state: FleetState,
+    config: { members: string[]; threshold: number },
+    now?: number,
+  ) {
+    const p = await this.propose(
+      walletConfigToData(config),
+      walletConfigToData({ members: state.members, threshold: state.threshold }),
       now,
+      snapshot,
     );
+    return { ...p, value: config };
   }
 
   /**
@@ -800,13 +828,15 @@ export class Fleet extends SettingsInstance {
    * told apart from a frozen one.
    */
   async proposeFreeze(now?: number) {
-    const { members } = await this.read();
-    return this.proposeConfig(members, Math.max(new Set(members).size + 1, 2), now);
+    const snapshot = await this.fetch();
+    const state = await this.read(snapshot);
+    return this.proposeConfig(snapshot, state, { members: state.members, threshold: Math.max(new Set(state.members).size + 1, 2) }, now);
   }
 
   async proposeUnfreeze(now?: number) {
-    const { members } = await this.read();
-    return this.proposeConfig(members, 1, now);
+    const snapshot = await this.fetch();
+    const state = await this.read(snapshot);
+    return this.proposeConfig(snapshot, state, { members: state.members, threshold: 1 }, now);
   }
 
   /**
@@ -815,22 +845,41 @@ export class Fleet extends SettingsInstance {
    * fleet, and only `proposeUnfreeze` may end a freeze.
    */
   async proposeMembers(members: string[], now?: number) {
-    const cur = await this.read();
-    if (cur.frozen) throw new Error("The fleet is frozen: unfreeze it before changing its agents");
-    if (cur.pending) throw new Error("A fleet change is pending: apply it before changing its agents");
-    return this.proposeConfig(members, 1, now);
+    const snapshot = await this.fetch();
+    const state = await this.read(snapshot);
+    if (state.frozen) throw new Error("The fleet is frozen: unfreeze it before changing its agents");
+    if (state.pending) throw new Error("A fleet change is pending: apply it before changing its agents");
+    return this.proposeConfig(snapshot, state, { members, threshold: 1 }, now);
   }
 
-  async applyPending(now?: number): Promise<BuiltTx> {
-    const cur = await this.read();
-    if (!cur.pending) throw new Error("No pending fleet change");
+  /**
+   * Apply the pending change. With `expected`, only when the pending value is
+   * exactly that one, so a caller applies the proposal it made and not one
+   * that replaced it.
+   */
+  async applyPending(now?: number, expected?: { members: string[]; threshold: number }): Promise<BuiltTx> {
+    const snapshot = await this.fetch();
+    const state = await this.read(snapshot);
+    if (!state.pending) throw new Error("No pending fleet change");
+    const pending = { members: state.pending.members, threshold: state.pending.threshold };
+    if (expected && JSON.stringify(pending) !== JSON.stringify(expected)) {
+      throw new Error("The pending fleet change is not the one proposed here; read the fleet again before applying");
+    }
     return this.apply(
-      walletConfigToData({ members: cur.pending.members, threshold: cur.pending.threshold }),
-      walletConfigToData({ members: cur.members, threshold: cur.threshold }),
+      walletConfigToData(pending),
+      walletConfigToData({ members: state.members, threshold: state.threshold }),
       now,
+      snapshot,
     );
   }
 }
+
+export type FleetState = {
+  members: string[];
+  threshold: number;
+  frozen: boolean;
+  pending: { members: string[]; threshold: number; applyAfter: number } | null;
+};
 
 /**
  * Whether a fleet config is frozen: its threshold is above what its members
@@ -1132,6 +1181,50 @@ export class Vault {
       quote,
       validUntil,
     };
+  }
+
+  /**
+   * Change the vault's limits: swap its rule instance (and the allow-list or
+   * fee cap when sellers or the network fee cap change) with the wallet's
+   * `UpdatePermissions`, which only the owner's key can authorize. `next` is
+   * the same vault with new parameters; its wallet (seed and owner) must be
+   * unchanged, so the address, NFT and funds stay where they are. A new rule
+   * instance starts with an empty period (its `publish` accepts only that),
+   * so the spend already counted this period is not carried over. Returns the
+   * transaction and the vault record to save once it is confirmed.
+   *
+   * The wallet script must be on chain as a reference script (as
+   * `publishReferenceScripts` and the CLI's vault-create leave it): attached,
+   * it and both rule instances make the transaction larger than the ledger
+   * allows.
+   */
+  async changeLimits(ownerWallet: TxWallet, next: VaultDeployment): Promise<{ built: BuiltTx; deployment: VaultDeployment }> {
+    if (walletHashOf(next, this.ctx) !== this.walletHash || next.name !== this.deployment.name) {
+      throw new Error("Changing limits keeps the vault's name, seed and owner; create a new vault to change those");
+    }
+    const refs = this.deployment.refs;
+    if (!refs?.[this.walletHash]) {
+      throw new Error("Publish the vault's reference scripts first: the change is too large with the wallet script attached");
+    }
+    const v = await this.mustRead();
+    const s = this.scripts;
+    const ns = spenderScriptsOf(next, this.ctx);
+    const oldHashes = new Set([s.rule, s.allowList, s.feeCap].map(hashOf));
+    const newHashes = new Set([ns.rule, ns.allowList, ns.feeCap].map(hashOf));
+    const parts = walletUpdatePermissionsParts({
+      script: this.walletScript,
+      walletUtxo: v.utxo,
+      newDatum: vaultDatum(next, this.ctx, { period: 0, accSpend: 0n }),
+      admin: { kind: "key", hash: this.deployment.owner },
+      registerScripts: [ns.rule, ns.allowList, ns.feeCap].filter((x) => !oldHashes.has(hashOf(x))),
+      deregisterScripts: [s.rule, s.allowList, s.feeCap].filter((x) => !newHashes.has(hashOf(x))),
+    });
+    // Every known reference output serves this transaction, the removed
+    // scripts' included (their unregistration runs them); the saved record
+    // keeps only those of scripts still in use.
+    const built = await this.builder().build(withReferenceScripts(parts, refs), { payer: ownerWallet });
+    const kept = Object.fromEntries(Object.entries(refs).filter(([h]) => newHashes.has(h) || h === this.walletHash));
+    return { built, deployment: { ...next, refs: kept } };
   }
 
   /** Close the vault: burn its NFT, unregister its scripts, owner takes all. */
