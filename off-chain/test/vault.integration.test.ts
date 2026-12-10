@@ -65,7 +65,7 @@ import {
   waitForHash,
 } from "./devnet.js";
 import { AgentClient, cosignAndSubmit, type PendingCosign, verifyPending } from "../src/agent.js";
-import { feesByAsset, vaultSpends } from "../src/history.js";
+import { feesByAsset, trailRows, vaultHistory, vaultSpends } from "../src/history.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -127,6 +127,10 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       const agentB = await fundedAccount(provider, ["10", "100"]);
       const agentE = await fundedAccount(provider, ["10", "100"]);
       const seller = await fundedAccount(provider, ["5"]);
+      // An agent whose float starts too small for its first purchase (5 ADA
+      // of float for a 5 ADA purchase), but enough to pay a refill's network
+      // fee and change.
+      const agentP = await fundedAccount(provider, ["5"]);
 
       // --- protocol and fleet Settings -------------------------------------
       const feeLaunch = await launchSettingsInstance({
@@ -142,7 +146,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       const fleetLaunch = await launchSettingsInstance({
         ...input,
         wallet: owner.wallet,
-        current: fleetConfigData([agentA.keyHash, agentB.keyHash, agentE.keyHash]),
+        current: fleetConfigData([agentA.keyHash, agentB.keyHash, agentE.keyHash, agentP.keyHash]),
         applyDelay: 0,
       });
       await submit(provider, fleetLaunch.built);
@@ -253,22 +257,39 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       expect(historyA[0]!.outflow).toBe(10n * ADA + fee1);
       expect(feesByAsset(historyA).get("lovelace")).toBe(fee1);
 
-      // The seller is paid from the float with an ordinary payment.
+      // The agent pays the seller from its float through its client; the
+      // float holds enough, so no refill is made.
       const sellerBefore = lovelaceAt(await provider.fetchAddressUTxOs(seller.address));
-      const pay = await new TxBuilder({ network, provider }).build(
-        [output({ address: seller.address, value: [{ unit: "lovelace", quantity: "5000000" }] })],
-        { payer: agentA.wallet },
-      );
-      await submit(provider, pay);
+      const waitTx = (h: string) => waitForHash(provider, h);
+      const paidA = await new AgentClient(vaultA, agentA.wallet).pay(seller.address, 5n * ADA, waitTx);
+      expect(paidA.status).toBe("paid");
+      expect(paidA.status === "paid" && paidA.refill).toBeUndefined();
       await poll(
         async () => lovelaceAt(await provider.fetchAddressUTxOs(seller.address)),
         (l) => l === sellerBefore + 5n * ADA,
       );
 
       // A direct payment to an allow-listed seller from the vault.
-      await submit(provider, await vaultA.spend(agentA.wallet, 5n * ADA, { to: seller.address }));
+      const directPay = await vaultA.spend(agentA.wallet, 5n * ADA, { to: seller.address });
+      await submit(provider, directPay);
       expect(lovelaceAt(await provider.fetchAddressUTxOs(seller.address))).toBe(sellerBefore + 10n * ADA);
       const fee2 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
+
+      // A float too small for the purchase: the client refills it first, by
+      // what the seller's own transaction lacks, then pays. A purchase the
+      // ledger cannot carry (below an output's minimum ADA) is refused before
+      // any refill, so it costs the vault no fee.
+      const p = await createVault(vaultParams(agentP, "agent-p", now + 7 * DAY), lovelace(40n * ADA));
+      const clientP = new AgentClient(p.vault, agentP.wallet);
+      const pBefore = (await p.vault.read())!;
+      await expect(clientP.pay(seller.address, 100_000n, waitTx)).rejects.toThrow();
+      expect((await p.vault.read())!.utxo.input).toEqual(pBefore.utxo.input);
+      const sellerBeforeP = lovelaceAt(await provider.fetchAddressUTxOs(seller.address));
+      const paidP = await clientP.pay(seller.address, 5n * ADA, waitTx);
+      if (paidP.status !== "paid" || paidP.refill?.status !== "submitted") throw new Error(`expected a refill and a payment, got ${paidP.status}`);
+      await waitForHash(provider, paidP.txHash);
+      expect(lovelaceAt(await provider.fetchAddressUTxOs(seller.address))).toBe(sellerBeforeP + 5n * ADA);
+      expect((await p.vault.read())!.state.accSpend).toBe(paidP.refill.amount + paidP.refill.fee);
 
       // Someone pays the vault's address without its NFT: not a link in the
       // vault's chain, so the history must step over it.
@@ -281,8 +302,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       );
 
       // Above the co-sign amount the agent queues the refill for the owner,
-      // who signs only after checking it is that refill and nothing else
-      // (review finding approval-and-earnings-scenarios).
+      // who signs only after checking it is that refill and nothing else.
       const queued: PendingCosign[] = [];
       const clientA = new AgentClient(vaultA, agentA.wallet, { onCosign: async (p) => void queued.push(p) });
       const big = await clientA.requestRefill(40n * ADA);
@@ -333,7 +353,8 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       // devnet, so the agent asks again and the owner co-signs at once.
       const again = await clientA.requestRefill(40n * ADA);
       expect(again.status).toBe("needs-cosign");
-      await waitForHash(provider, await cosignAndSubmit(owner.wallet, vaultA, queued[1]!));
+      const bigRefill = await cosignAndSubmit(owner.wallet, vaultA, queued[1]!);
+      await waitForHash(provider, bigRefill);
       const stateA2 = (await vaultA.read())!;
       // 1% of 40 ADA is 0.4 ADA, under the floor again.
       const fee3 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
@@ -664,6 +685,21 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       expect(lovelaceAt(ownerAfter)).toBe(lovelaceAt(ownerBefore) + vaultABefore.lovelace + 3n * BigInt(params.keyDeposit) - close.fee);
       expect(quantityAt(ownerAfter, otherUnit)).toBe(quantityAt(ownerBefore, otherUnit) + 5n);
 
+      // The closed vault's disbursement trail still reads from the chain: its
+      // first rows are the refill, the payment to the seller and the
+      // co-signed refill made above, in that order, and the export says the
+      // end of a closed vault's history is not checked.
+      const trailA = await vaultHistory(vaultA, treasury.address);
+      const rowsA = trailRows("agent-a", trailA.spends);
+      expect(rowsA.slice(0, 3).map((r) => [r.transaction, r.payee, r.amount, r.fee, r.signersRequired])).toEqual([
+        [refill.txHash, agentA.address, (10n * ADA).toString(), fee1.toString(), "agent"],
+        [directPay.txHash, seller.address, (5n * ADA).toString(), fee2.toString(), "agent"],
+        [bigRefill, agentA.address, (40n * ADA).toString(), fee3.toString(), "agent+owner"],
+      ]);
+      expect(rowsA[2]!.budgetUsed).toBe((10n * ADA + fee1 + 5n * ADA + fee2 + 40n * ADA + fee3).toString());
+      expect(trailA.complete).toBe(false);
+      expect(trailA.gaps).toContain("the vault is closed: the end of its history is not checked");
+
       // Fixing the fee config brings agent spends back.
       const fix = await protocol.proposeFee({ treasury: treasury.address, ...FEE });
       await submit(provider, fix.built);
@@ -679,6 +715,8 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await submit(provider, pubB.built);
       const vaultBRefs = new Vault(input, { ...vaultB.deployment, refs: pubB.refs }, ctx);
       const bBefore = (await vaultB.read())!;
+      const trailBBefore = await vaultHistory(vaultBRefs, treasury.address);
+      expect(trailBBefore.complete).toBe(true);
       const limited = await vaultBRefs.changeLimits(owner.wallet, { ...vaultBRefs.deployment, maxSpend: 3n * ADA, cosignAbove: 3n * ADA });
       await submit(provider, limited.built);
       const vaultB2 = new Vault(input, limited.deployment, ctx);
@@ -693,6 +731,18 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await refused("over the changed budget", [attackB2], attackSpend(attackB2, agentB.wallet, 25n * ADA / 10n), [agentB.wallet, owner.wallet]);
       await submit(provider, await vaultB2.spend(agentB.wallet, 1n * ADA));
       expect((await vaultB2.read())!.state.accSpend).toBe(1n * ADA + max(1_000_000n, taggedMin(vaultB2.walletHash, 1_000_000n)));
+      // Across the limits change the trail keeps every earlier row as it was
+      // (transaction, payee, amounts, budget used); only whether the owner had
+      // to sign becomes unknown, as the new instance's co-sign amount does not
+      // apply to spends the old one accepted.
+      const trailBAfter = await vaultHistory(vaultB2, treasury.address);
+      expect(trailBAfter.complete).toBe(true);
+      const keep = (rows: ReturnType<typeof trailRows>) => rows.map((r) => [r.transaction, r.payee, r.amount, r.fee, r.budgetUsed]);
+      const before = trailRows("agent-b", trailBBefore.spends);
+      const after = trailRows("agent-b", trailBAfter.spends);
+      expect(keep(after.slice(0, before.length))).toEqual(keep(before));
+      expect(after.slice(0, before.length).every((r) => r.signersRequired === "agent; owner unknown")).toBe(true);
+      expect(after).toHaveLength(before.length + 1);
 
       const measurements = {
         vaultOutputMinLovelace: vaultMinLovelace.toString(),
