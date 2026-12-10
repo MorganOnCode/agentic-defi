@@ -182,12 +182,16 @@ export class AgentClient {
    * Pay a seller `amount` of the budget asset from the float. When the float
    * cannot pay, refill it first: what the payment lacks, or up to
    * `floatTarget` when the budget and the vault allow. Before a refill is
-   * sent or queued, the seller's own transaction is built against the float's
-   * outputs as they will be after the refill, so a refill that pays the
-   * protocol fee is never left without its payment. The refill is priced from
+   * sent or queued, the seller's transaction is built against the float's
+   * outputs as they will be after the refill: a refill goes only when the
+   * payment would then be affordable, and a payment the budget left cannot
+   * cover is refused with no refill. That check is not settlement: the
+   * payment is built again and submitted after the refill lands, and can
+   * still fail if the float changes in between. The refill is priced from
    * one read of the fee Settings, within the budget left and what the vault
    * can pay above its own minimum ADA. A refill that needs the owner's
-   * co-sign is queued through `onCosign` and returned; the payment waits.
+   * co-sign is queued through `onCosign` and returned; call `pay` again once
+   * the owner has co-signed it.
    */
   async pay(to: string, amount: bigint, wait: (txHash: string) => Promise<void>): Promise<PayResult> {
     const d = this.vault.deployment;
