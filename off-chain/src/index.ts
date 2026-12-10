@@ -4,6 +4,7 @@
 export * from "./agent.js";
 export * from "./blueprint.js";
 export * from "./deployment.js";
+export * from "./drip.js";
 export * from "./history.js";
 export * from "./providers.js";
 export * from "./vault.js";

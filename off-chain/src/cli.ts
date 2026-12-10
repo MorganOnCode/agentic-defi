@@ -4,6 +4,7 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluat
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
+import { claimable, Drip } from "./drip.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
@@ -463,6 +464,52 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const vault = vaultOf(c, d, name!);
     logTx(d, `vault ${name} closed by the owner`, await send(c, await vault.close(await ownerWallet(c))));
+  },
+
+  /** drip-init <name>: register the vault's drip forwarder, once, before its first lock. */
+  async "drip-init"(c, [name]) {
+    if (!name) throw new Error("usage: drip-init <name>");
+    const d = record(c);
+    const drip = new Drip(c.input, vaultOf(c, d, name));
+    logTx(d, `drip forwarder for ${name} registered (${drip.hash})`, await send(c, await drip.register(await ownerWallet(c))));
+  },
+
+  /** drip-lock <name> <ada> <days>: the owner locks ADA to vest into the vault over <days>. */
+  async "drip-lock"(c, [name, amount, days]) {
+    if (!name || !amount || !days) throw new Error("usage: drip-lock <name> <ada> <days>");
+    const d = record(c);
+    const vault = vaultOf(c, d, name);
+    const start = await chainTime(c.provider);
+    const end = start + Math.round(Number(days) * DAY);
+    // The owner can take back what is left a day after the end, for a vault
+    // closed before its drip ran out.
+    const built = await new Drip(c.input, vault).lock(await ownerWallet(c), toLovelace(amount), start, end, end + DAY, vault.deployment.owner);
+    logTx(d, `drip of ${ada(toLovelace(amount))} into ${name} until ${new Date(end).toISOString()}`, await send(c, built));
+  },
+
+  /** drip-crank <name>: move what has vested into the vault. Any wallet may; this uses the protocol's. */
+  async "drip-crank"(c, [name]) {
+    if (!name) throw new Error("usage: drip-crank <name>");
+    const d = record(c);
+    const vault = vaultOf(c, d, name);
+    const { built, amount } = await new Drip(c.input, vault).crank(await protocolWallet(c));
+    logTx(d, `drip cranked ${ada(amount)} into ${name}`, await send(c, built, vault.address));
+  },
+
+  /** drip-status <name>: each lock's total, what is claimable now and what is still locked. */
+  async "drip-status"(c, [name]) {
+    if (!name) throw new Error("usage: drip-status <name>");
+    const drip = new Drip(c.input, vaultOf(c, record(c), name));
+    const now = await chainTime(c.provider);
+    const locks = await drip.locks();
+    if (locks.length === 0) return console.log(`No drip lock names ${name}'s forwarder (${drip.hash}).`);
+    for (const l of locks) {
+      const total = l.datum.vesting.find((a) => a.policyId === "")?.total ?? 0n;
+      console.log(
+        `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(total)} from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
+          `forwarded ${ada(total - l.locked)}, claimable now ${ada(claimable(l, now))}, still locked ${ada(l.locked)}`,
+      );
+    }
   },
 
   /** fee-propose <rateBps> <floorLovelace>: the protocol proposes a new fee. */
