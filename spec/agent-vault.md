@@ -163,6 +163,31 @@ M-of-N floor fails, so no agent can spend. The owner can still close any vault:
 The owner chooses the fleet Settings delay when launching it; 0 lets a freeze
 apply as soon as its proposal window closes.
 
+## Vesting drip (optional)
+
+A treasury can feed a vault on a schedule instead of funding it in one go. It
+locks ADA in a ContractsLibrary linear vesting lock whose beneficiary is the
+vault's **drip forwarder**, a withdraw-0 script parameterised by the vault's
+wallet script hash, its NFT name and the vesting script hash. Anyone may claim
+the vested part (the crank). The forwarder approves a claim only when:
+
+- what leaves locks naming it, net of their continuations at the vesting
+  address, is ADA only (ADA vaults only); and
+- the one output holding the vault's NFT is at the vault's own address and
+  holds at least that much more ADA than the vault input did.
+
+The vault takes the ADA through the wallet's `Deposit`, which needs no
+signature. The forwarder's `publish` accepts registration and refuses
+unregistration, so no one can turn the drip off by reclaiming its stake
+deposit. The forwarder does not touch the agent rule: the vault's spending
+limits, fee and freeze are unchanged.
+
+What it gives: the treasury signs once per lock, and the vault holds only what
+has vested; the rest stays in the lock. What it does not give: a lock cannot be
+cancelled before its recovery time, so a stolen treasury key cannot stop a
+drip early, and the loss limit of a hijacked agent key is still the float plus
+the budget per period, now fed by the drip.
+
 ## Transactions
 
 | Transaction | Signed by | Scripts run | Fee to treasury |
@@ -175,6 +200,8 @@ apply as soon as its proposal window closes.
 | Change limits (swap rule instance) | Owner | Wallet `UpdatePermissions`, publish the new instance and unregister the old | No |
 | Close vault | Owner | Wallet `Close` and burn, spender unregistration | No |
 | Change fee config | Protocol | Settings propose, then apply after the delay | No |
+| Lock a drip (vesting to the forwarder) | Treasury | None | No |
+| Crank a drip (claim, deposit into the vault) | Anyone | Vesting `Claim`, forwarder withdraw-0, wallet `Deposit` | No |
 
 ## Invariants
 
