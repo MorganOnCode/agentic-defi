@@ -13,9 +13,10 @@ import {
 } from "../node.js";
 import { unitOf, Vault } from "../vault.js";
 
-// A demo agent: buys quotes from the demo seller, paying each 402 from its
-// float, and refills the float from its vault by itself when it runs low. It
-// never holds more than its float; the vault's rules cap the refills.
+// A demo agent: a team treasury's research agent buying data from the demo
+// seller, paying each 402 from its float, and refilling the float from the
+// vault the treasury funded by itself when it runs low. It never holds more
+// than its float; the vault's rules cap the refills.
 //
 //   just -f off-chain/Justfile demo-agent <vault-name> [calls] [seller-url]
 

@@ -1,9 +1,10 @@
-# devex-hackathon: a budget account for AI agents on Cardano
+# devex-hackathon: budget accounts for treasuries that let AI agents spend
 
-**Give your agent a budget, not your wallet.**
+**Give the agent a budget, not the treasury.**
 
-An agent that pays for APIs, data or compute needs a key, and a key has no
-limit. This project gives each agent a **vault** on the
+A DAO or team treasury that lets an AI agent pay for APIs, data or compute has
+to hand that agent a key, and a key has no limit. This project gives each agent
+a **vault** on the
 [ContractsLibrary](https://github.com/input-output-hk/contracts-library) smart
 wallet with limits the chain enforces:
 
@@ -19,9 +20,17 @@ Every agent refill pays a small **protocol fee** to the protocol treasury, from
 the same script as the limits. No server sits between the agents and the chain,
 and none holds a key.
 
-It is built for agent operators: a developer or small team whose AI agents spend
-the team's money. The alternatives are a hot wallet refilled by hand, or a
-service that holds the key and applies limits off-chain.
+It is built first for DAO and team treasuries whose agents spend the treasury's
+money: the treasury keeps the owner key, sets each agent's budget, and gets a
+disbursement trail of every spend. Agent operators running their own agents are
+a second market for the same vault. The alternatives are a hot wallet refilled
+by hand, or a service that holds the key and applies limits off-chain.
+
+The AlphaGrowth Cardano DeFi Ecosystem Audit (September 2026) found that "an
+agentic wallet with policy-bounded keys ... were not identified" on Cardano
+(section 2.20, page 21), and that the missing smart account is one that
+"supports modules and spending policies, and is integrated across applications
+as a signer" (section 2.15, page 20); this vault is built for that gap.
 
 ## What it may and may not claim
 
@@ -85,12 +94,14 @@ and for the devnet tests `npm install -g @bloxbean/yaci-devkit@0.12.0`.
 ```bash
 just build                               # on-chain blueprint, off-chain library, console
 CARDANO_INIT_REQUIRE_DEVNET=1 just test  # Aiken tests, unit tests, devnet end-to-end suite
-just frontend                            # the operator console against preprod
+just frontend                            # the treasury console against preprod
 ```
 
 `just frontend` reads `CARDANO_NETWORK` from `.env` (preprod) and a provider
 key from `.env.local`: copy [`.env.example`](.env.example) and set
-`BLOCKFROST_PROJECT_ID`, or leave it empty to use Koios's public API. Owner
+`DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID`, or leave both empty to use
+Koios's public API. Each vault's card has a button that downloads its spend
+trail as CSV. Owner
 actions in the console (freeze, co-sign) use a CIP-30 browser wallet.
 
 On a machine where port 3001 is taken, set `YACI_NODE_PORT` (for example
@@ -99,18 +110,21 @@ On a machine where port 3001 is taken, set `YACI_NODE_PORT` (for example
 ### Operate a vault from the command line
 
 Put test-only wallets in `off-chain/.env.local` (see
-[`off-chain/.env.example`](off-chain/.env.example)), then:
+[`off-chain/.env.example`](off-chain/.env.example)). The demo plays a team
+treasury (the owner key) giving its research agent a daily budget to buy data
+from a paid API:
 
 ```bash
 cd off-chain
 just protocol-init 50 1000000 86400000   # fee 0.5%, 1 ADA floor, 24 h change delay
 just fleet-init
 just vault-create agent-1 50 24 20 7 200 <seller address>
-                                         # 50 ADA a day, co-sign above 20 ADA, 7-day key, 200 ADA deposit
+                                         # the treasury funds 200 ADA: 50 ADA a day, co-sign above 20 ADA, 7-day key
 just refill agent-1 10                   # the agent refills its float
-just demo-seller &                       # a paid API answering HTTP 402
-just demo-agent agent-1 3                # the agent buys three calls, refilling itself
+just demo-seller &                       # a paid data API answering HTTP 402
+just demo-agent agent-1 3                # the research agent buys three calls, refilling itself
 just try agent-1 100                     # shows the rule refusing an over-budget refill
+just trail agent-1                       # the treasury's disbursement trail, as CSV and JSON
 just vault-limits agent-1 30 10 14       # owner lowers the budget to 30 ADA a day, co-sign above 10, new 14-day key
 just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
