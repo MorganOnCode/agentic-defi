@@ -3,13 +3,14 @@
 // party cranks it. The test checks: a partial claim whose continuation is
 // padded to the 1.5 ADA minimum moves exactly what leaves the lock and costs
 // the cranker only the network fee; with several locks a crank moves the one
-// that releases the most, as the summary says; two locks under different terms
-// claimed in one transaction feed the vault both releases; the node refuses a
+// that releases the most, as the summary says; two fully vested locks under
+// different terms claimed in one transaction feed the vault both releases; the
+// node refuses a
 // crank that diverts part of the release, one that relocks it under the
 // cranker's own terms, one where the cranker's own lock, claimed alongside,
 // keeps back what another lock released, and a claim that leaves the vault
-// out; and the last cranks empty every lock into the vault. A zero lock is
-// refused before anything is built. Runs only when a devnet is up (INDEXER_URL) and the
+// out; and the last cranks empty every lock into the vault. A lock below the
+// 1.5 ADA a lock output holds is refused before anything is built. Runs only when a devnet is up (INDEXER_URL) and the
 // blueprint is bundled; `just test` starts it.
 
 import { existsSync } from "node:fs";
@@ -130,6 +131,8 @@ const sumLovelace = (utxos: { output: { amount: { unit: string; quantity: string
       // (at most 1 ADA) is below the 1.5 ADA a continuation keeps, so the
       // claim releases 1.5 ADA, less than has vested.
       const bStart = await chainTime(provider);
+      const bEnd = bStart + 60_000;
+      const lockB = async (): Promise<DripLock | undefined> => (await drip.locks()).find((x) => x.datum.endTime === bEnd);
       await submit(provider, await drip.lock(owner.wallet, 3n * ADA, bStart, bStart + 60_000, bStart + 60_000 + DAY, deployment.owner));
       await poll(() => chainTime(provider), (t) => t >= bStart + 40_000, 120, 1_000);
       const partial = await honestCrank("partial claim at the minimum");
@@ -150,16 +153,17 @@ const sumLovelace = (utxos: { output: { amount: { unit: string; quantity: string
 
       // Lock C: the cranker's own 2 ADA for the vault, with the cranker as
       // locker, fully vested after 20 s.
-      await expect(drip.lock(cranker.wallet, 0n, aStart, aStart + 20_000, aStart + DAY, cranker.keyHash)).rejects.toThrow(/more than 0 ADA/);
+      // 1 ADA would be padded to the 1.5 ADA a lock output holds; refused.
+      await expect(drip.lock(cranker.wallet, ADA, aStart, aStart + 20_000, aStart + DAY, cranker.keyHash)).rejects.toThrow(/at least 1500000 lovelace/);
       const cStart = await chainTime(provider);
       const cEnd = cStart + 20_000;
       await submit(provider, await drip.lock(cranker.wallet, 2n * ADA, cStart, cEnd, cEnd + DAY, cranker.keyHash));
       const lockC = async (): Promise<DripLock | undefined> => (await drip.locks()).find((x) => x.datum.endTime === cEnd);
       await wait(40_000);
 
-      // A claim of lock A together with lock C, built by hand: A's parts in
+      // A claim of lock `a` together with lock C, built by hand: a's parts in
       // full, then only C's spend (C is fully vested, so it needs no
-      // continuation, and the withdrawal and validity are A's).
+      // continuation, and the withdrawal and validity are a's).
       const claimBoth = (at: number, a: DripLock, c: DripLock) => [
         ...claimParts({ vestingUtxo: a.utxo, datum: a.datum, validFrom: at, authorizer: { scriptCbor: drip.script.code }, minUtxoLovelace: DRIP_MIN_CONTINUATION }),
         claimParts({ vestingUtxo: c.utxo, datum: c.datum, validFrom: at, authorizer: { scriptCbor: drip.script.code } })[0]!,
@@ -300,18 +304,21 @@ const sumLovelace = (utxos: { output: { amount: { unit: string; quantity: string
       expect(first.lock.datum.endTime).toBe(aEnd);
       expect(first.amount >= summary.nextCrank).toBe(true);
 
-      // A and C claimed honestly in one transaction: the vault gains both
-      // releases, the cranker pays only the network fee, and C is gone.
+      // B and C, both fully vested and under different terms (B's locker is
+      // the owner, C's the cranker), claimed honestly in one transaction: the
+      // vault gains both, the cranker pays only the network fee, and both
+      // locks are gone. Being fully vested, neither depends on timing.
       {
         const at = await chainTime(provider);
-        const a = await lockA();
+        const b = (await lockB())!;
         const c = (await lockC())!;
-        const owed = releasable(a, at) + c.locked;
+        expect(b.locked, "B holds its 1.5 ADA continuation").toBe(DRIP_MIN_CONTINUATION);
+        const owed = b.locked + c.locked;
         const v = (await vault.read())!;
         const crankerBefore = sumLovelace(await provider.fetchAddressUTxOs(cranker.address));
         const built = await new TxBuilder({ network, provider }).build(
           [
-            ...claimBoth(at, a, c),
+            ...claimBoth(at, b, c),
             ...walletDepositParts({
               script: vault.walletScript,
               walletUtxo: v.utxo,
@@ -326,14 +333,15 @@ const sumLovelace = (utxos: { output: { amount: { unit: string; quantity: string
         expect(sumLovelace(await provider.fetchAddressUTxOs(cranker.address)), "two locks together: cranker pays the fee only").toBe(
           crankerBefore - BigInt(built.fee),
         );
-        expect(a.locked - (await lockA()).locked + c.locked, "two locks together: what left both locks").toBe(owed);
+        expect(await lockB(), "lock B fully claimed").toBeUndefined();
         expect(await lockC(), "lock C fully claimed").toBeUndefined();
       }
 
-      // After A's end, the last cranks empty both locks into the vault.
+      // After A's end, every lock is empty and its ADA is in the vault.
       await poll(() => chainTime(provider), (t) => t > aEnd + 1_000, 300, 1_000);
-      await honestCrank("last crank of A");
-      await honestCrank("last crank of B");
+      // The crank above may already have taken all of A if A had fully vested
+      // by then; otherwise this takes the rest.
+      if ((await drip.locks()).some((x) => x.datum.endTime === aEnd)) await honestCrank("last crank of A");
       expect(await drip.locks()).toEqual([]);
       // A's 30, B's 3 and C's 2 ADA.
       expect((await vault.read())!.lovelace - vaultStart).toBe(35n * ADA);
