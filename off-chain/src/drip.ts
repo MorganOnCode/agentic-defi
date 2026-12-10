@@ -226,9 +226,11 @@ export class Drip {
    * could move the lock's ADA until that recovery time.
    */
   async lock(payer: TxWallet, lovelace: bigint, startTime: number, endTime: number, recoveryTime: number, locker: string): Promise<BuiltTx> {
-    // The same bounds dripLockOf accepts: a lock outside them would hold ADA
-    // the client never shows or cranks. Below the minimum, lockParts pads the
-    // output to it, so the treasury would commit more than it asked for.
+    // A guard on creating a lock only: below the minimum, lockParts pads the
+    // output up to it, so the treasury would commit more than it asked for.
+    // dripLockOf still reads an existing lock with a smaller positive
+    // schedule. The times must be ones dripLockOf accepts, or the lock would
+    // hold ADA the client never shows or cranks.
     if (lovelace < DRIP_MIN_CONTINUATION) {
       throw new Error(`A drip lock must schedule at least ${DRIP_MIN_CONTINUATION} lovelace (1.5 ADA), the least a lock output holds`);
     }

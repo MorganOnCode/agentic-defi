@@ -218,7 +218,7 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
           say(`Sign the move of ${exactAda(amount)} in your wallet…`);
           await built.sign();
           await built.submit();
-          say(`Moved ${exactAda(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
+          say(`Submitted a move of ${exactAda(amount)} into ${vault.deployment.name}: transaction ${built.txHash}. The vault holds it once the transaction is in a block; refresh then.`);
         } catch (err) {
           say(`Failed: ${(err as Error).message}`);
           button.removeAttribute("disabled");
