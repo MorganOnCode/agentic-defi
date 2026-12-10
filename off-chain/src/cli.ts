@@ -166,7 +166,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     }
     const w = await protocolWallet(c);
     const treasury = treasuryArg ?? (await w.getChangeAddress());
-    const fee = { treasury, rateBps: Number(rate), floor: BigInt(floor) };
+    const fee = { treasury, rateBps: Number(rate), floor: BigInt(floor), tokenFloors: [] };
     const { built, deployment } = await launchSettingsInstance({
       ...c.input,
       wallet: w,
@@ -358,7 +358,9 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async "fee-propose"(c, [rate, floor]) {
     const d = record(c);
     const protocol = new ProtocolFee({ ...c.input, wallet: await protocolWallet(c) }, d.protocol);
-    const p = await protocol.proposeFee({ treasury: d.protocol.treasury, rateBps: Number(rate), floor: BigInt(floor!) });
+    // Token floors stay as they are; this command changes the rate and the ADA floor.
+    const { current } = await protocol.read();
+    const p = await protocol.proposeFee({ ...current, rateBps: Number(rate), floor: BigInt(floor!) });
     logTx(d, `fee change proposed (${rate} bps)`, await send(c, p.built));
     console.log(`Applies from ${new Date(p.applyAfter).toISOString()} (just fee-apply)`);
   },

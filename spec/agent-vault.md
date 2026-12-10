@@ -61,11 +61,17 @@ One withdraw-0 script per vault, parameterised by `AgentRule`:
 | `cosign_above` | Largest outflow of one spend without the owner's signature |
 | `budget_policy`, `budget_name` | The budget asset; empty means ADA |
 | `interval`, `max_spend` | Period length (ms) and budget per period |
+| `max_token_floor` | Highest protocol fee floor a token vault accepts, in its token's units |
 | `fee_settings_policy`, `fee_settings_token` | The protocol Settings instance |
 
 State, in the wallet datum's `spenders` map under the rule's own hash:
 `BudgetState { period, acc_spend }`, starting at `{ 0, 0 }` (checked when the
 script is registered).
+
+Registration uses the library's `reference_publish`. Spends read the state
+with the library's `own_withdrawal_data_in` and `own_withdrawal_data` (the
+authenticated input and output state) instead of `reference_withdraw`, which
+requires the state to stay unchanged: the budget's running total must move.
 
 The four rules live in one script on purpose. The owner can remove any
 delegated script with `UpdatePermissions`; a fee in a separate script could be
@@ -102,21 +108,26 @@ On the library's `lovelace_spending_period_limit` pattern, for any one asset:
 
 ### Rule 4: protocol fee
 
-- The rule reads `FeeConfig` from the protocol Settings reference input. A
-  missing or malformed config fails the spend, and so do values above the
-  ceilings in code: `rate_bps <= 100` (1%) and `floor <= 1_000_000` (1 ADA).
+- The rule reads `FeeConfig { treasury, rate_bps, floor, token_floors }` from
+  the protocol Settings reference input. A missing or malformed config fails
+  the spend, and so do values above the ceilings: `rate_bps <= 100` (1%) and
+  `floor <= 1_000_000` (1 ADA) in code, and a token vault's floor at most the
+  vault's own `max_token_floor`, since token units have no common scale.
 - The fee output is the output at `treasury` whose inline datum is the vault's
   script hash. That tag stops two vault spends in one transaction from both
   counting one fee output.
 - `base = outflow - (budget asset in the fee output)`, the amount paid out
   besides the fee. The rate part is `ceil(base * rate_bps / 10_000)`.
-- ADA budget: the fee output holds at least `max(floor, rate part)` lovelace.
-- Token budget: the two parts have no common unit on-chain, so the fee output
-  holds at least `floor` lovelace and at least the rate part in the token.
+- The fee output holds at least `max(floor, rate part)` of the budget asset,
+  both compared in that asset: for an ADA vault the floor is `floor`
+  (lovelace); for a token vault it is the token's entry in `token_floors`
+  (0 when absent), and the ADA floor does not apply.
+- A token vault's fee output also needs the ledger's minimum ADA. The agent's
+  float supplies it; it is not part of the fee and does not leave the vault.
 
-In practice the ledger's minimum output value (about 1.1 ADA for a tagged
-output) is above the 1 ADA floor ceiling, so the treasury receives at least
-that much per refill whatever the config says.
+In practice the ledger's minimum output value for an ADA fee output (about
+1.1 ADA with its tag) is above the 1 ADA floor ceiling, so an ADA vault's
+treasury receives at least that much per refill whatever the config says.
 
 ## Fleet freeze
 

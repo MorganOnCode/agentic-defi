@@ -31,7 +31,7 @@ service that holds the key and applies limits off-chain.
 | The chain enforces the limits; no service holds the key | Carry an audit or formal verification: neither this code nor the ContractsLibrary preview is audited |
 | The owner can always close the vault and take the funds back | Protect against a stolen owner key, or against quantum attackers: all keys are Ed25519 |
 | The protocol earns a fee on each refill (see the preprod transactions below) | Let the protocol move or take vault funds, or stop the owner closing a vault. A broken fee config does stop agent refills until it is fixed |
-| The fee can rise only to a ceiling in code (1%, 1 ADA floor) and only after a public delay | |
+| The fee can rise only to a ceiling (1%; a 1 ADA floor for ADA vaults, the owner's chosen cap for a token vault's floor) and only after a public delay | |
 
 ## How it works
 
@@ -58,8 +58,9 @@ Owner (admin key) ──funds, sets rules, freezes, closes: no fee──┐
   wallet's `WalletConfig` (the fleet's agent keys). Freezing sets its threshold
   above the number of agents, so every vault's next spend fails.
 - **Protocol Settings**: a second Settings instance holds the fee config
-  (treasury, rate, floor). A change waits out the instance's apply delay, and
-  the rule refuses values above its ceilings.
+  (treasury, rate, an ADA floor and per-token floors). Each refill pays the
+  larger of floor and rate in the vault's own budget asset. A change waits out
+  the instance's apply delay, and the rule refuses values above its ceilings.
 - **`agent_rule`** (`on-chain/validators/agent_rule.ak`): the one script this
   project adds. The fee lives in the same script as the limits because the
   owner can remove any rule from their own vault: no fee, no limits.

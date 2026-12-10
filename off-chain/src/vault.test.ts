@@ -61,21 +61,28 @@ describe("agent rule parameter", () => {
 });
 
 describe("protocol fee (spec: rule 4)", () => {
-  const fee = { treasury: vault.treasury, rateBps: 50, floor: 500_000n };
+  const usdm = { policyId: "c0".repeat(28), assetName: "5553444d" };
+  const fee = { treasury: vault.treasury, rateBps: 50, floor: 500_000n, tokenFloors: [] };
 
   it("charges the floor when the rate is below it", () => {
     // 0.5% of 10 ADA is 0.05 ADA, under the 0.5 ADA floor.
-    expect(feeOwed(10n * ADA, fee, ADA_BUDGET)).toEqual({ lovelace: 500_000n, token: 0n });
+    expect(feeOwed(10n * ADA, fee, ADA_BUDGET)).toBe(500_000n);
   });
 
   it("charges the rate, rounded up, when it is above the floor", () => {
     // 0.5% of 333.333333 ADA is 1.666666665 ADA, rounded up to the lovelace.
-    expect(feeOwed(333_333_333n, fee, ADA_BUDGET)).toEqual({ lovelace: 1_666_667n, token: 0n });
+    expect(feeOwed(333_333_333n, fee, ADA_BUDGET)).toBe(1_666_667n);
   });
 
-  it("charges a token budget the floor in ADA and the rate in the token", () => {
-    const usdm = { policyId: "c0".repeat(28), assetName: "5553444d" };
-    expect(feeOwed(40_000_000n, fee, usdm)).toEqual({ lovelace: 500_000n, token: 200_000n });
+  it("charges a token budget the rate in the token, with no ADA floor", () => {
+    // 0.5% of 40 USDM (6 decimals) is 0.2 USDM; the 0.5 ADA floor is for ADA vaults.
+    expect(feeOwed(40_000_000n, fee, usdm)).toBe(200_000n);
+  });
+
+  it("charges a token budget its own floor when the rate is below it", () => {
+    // A 1 USDM floor is above 0.5% of 40 USDM (0.2 USDM).
+    const withFloor = { ...fee, tokenFloors: [{ unit: "c0".repeat(28) + "5553444d", floor: 1_000_000n }] };
+    expect(feeOwed(40_000_000n, withFloor, usdm)).toBe(1_000_000n);
   });
 });
 
@@ -122,14 +129,13 @@ describe.runIf(hasBundledBlueprint())("vault datum", () => {
       { type: "attached", version: "V3", cbor: s.feeCap.code, scriptHash: feeCapHash },
     ];
     const out = withReferenceScripts(part as never, {
-      [ruleHash]: { txHash: "44".repeat(32), outputIndex: 1, size: 4282 },
+      [ruleHash]: { txHash: "44".repeat(32), outputIndex: 1 },
     }) as unknown as Record<string, unknown>[];
     expect(out[0]).toEqual({
       type: "reference",
       input: { transaction_id: "44".repeat(32), index: 1 },
       version: "V3",
       scriptHash: ruleHash,
-      scriptSize: 4282,
     });
     expect(out[1]).toEqual(part[1]);
   });

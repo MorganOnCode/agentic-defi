@@ -88,8 +88,10 @@ export type FeeConfig = {
   treasury: string;
   /** Basis points: 100 = 1%. */
   rateBps: number;
-  /** Lovelace. */
+  /** Floor for ADA vaults, in lovelace. */
   floor: bigint;
+  /** Floors for token vaults, each in its token's units (`unit` is policy id + asset name). */
+  tokenFloors: { unit: string; floor: bigint }[];
 };
 
 /** The budget asset: `{ policyId: "", assetName: "" }` is ADA. */
@@ -118,6 +120,11 @@ export type VaultDeployment = {
   maxSpend: bigint;
   /** Largest outflow of one spend without the owner's co-sign. */
   cosignAbove: bigint;
+  /**
+   * Highest protocol fee floor a token vault accepts, in its token's units
+   * (absent: none). An ADA vault's floor ceiling is the rule's 1 ADA.
+   */
+  maxTokenFloor?: bigint;
   /** Addresses the vault may pay besides the float and the treasury. */
   sellers: string[];
   /** The treasury address when the vault was created (allow-listed). */
@@ -132,7 +139,7 @@ export type VaultDeployment = {
   refs?: Record<string, ScriptRef>;
 };
 
-export type ScriptRef = { txHash: string; outputIndex: number; size: number };
+export type ScriptRef = { txHash: string; outputIndex: number };
 
 /** The two Settings instances a vault reads. */
 export type VaultContext = {
@@ -171,7 +178,12 @@ export function settingsAddressOf(d: SettingsDeployment, networkId: number): str
 
 /** `FeeConfig { treasury, rate_bps, floor }`. */
 export function feeConfigToData(fee: FeeConfig): Data {
-  return mConStr0([addressToData(fee.treasury), fee.rateBps, fee.floor]);
+  return mConStr0([
+    addressToData(fee.treasury),
+    fee.rateBps,
+    fee.floor,
+    fee.tokenFloors.map((t) => mConStr0([t.unit.slice(0, 56), t.unit.slice(56), t.floor])),
+  ]);
 }
 
 /** `BudgetState { period, acc_spend }`. */
@@ -220,6 +232,7 @@ export const AGENT_RULE_FIELDS = [
   "budget_name",
   "interval",
   "max_spend",
+  "max_token_floor",
   "fee_settings_policy",
   "fee_settings_token",
 ] as const;
@@ -237,6 +250,7 @@ export function agentRuleToData(v: VaultDeployment, ctx: VaultContext): Data {
     budget_name: v.budget.assetName,
     interval: v.interval,
     max_spend: v.maxSpend,
+    max_token_floor: v.maxTokenFloor ?? 0n,
     fee_settings_policy: settingsPolicyOf(ctx.protocol),
     fee_settings_token: SETTINGS_TOKEN_NAME,
   };
@@ -356,14 +370,18 @@ function serializeFromParts(
 
 /** Decode a `FeeConfig` from a Settings datum's `current` (or `next`) JSON. */
 function decodeFeeConfig(json: PlutusJson | undefined, networkId: number): FeeConfig {
-  const [treasury, rate, floor] = json?.fields ?? [];
-  if (constrIndex(json) !== 0 || !treasury || rate?.int === undefined || floor?.int === undefined) {
+  const [treasury, rate, floor, tokenFloors] = json?.fields ?? [];
+  if (constrIndex(json) !== 0 || !treasury || rate?.int === undefined || floor?.int === undefined || !tokenFloors?.list) {
     throw new Error("Protocol Settings value is not a FeeConfig");
   }
   return {
     treasury: decodeAddress(treasury, networkId),
     rateBps: Number(rate.int),
     floor: BigInt(floor.int),
+    tokenFloors: tokenFloors.list.map((t) => {
+      const [policy, name, f] = t.fields ?? [];
+      return { unit: `${policy?.bytes ?? ""}${name?.bytes ?? ""}`, floor: BigInt(f?.int ?? 0) };
+    }),
   };
 }
 
@@ -402,21 +420,17 @@ export function rateFee(base: bigint, rateBps: number): bigint {
 }
 
 /**
- * What one refill of `payout` owes the treasury. ADA budget: lovelace only, the
- * larger of floor and rate. Token budget: the floor in lovelace and the rate in
- * the token. The fee output must also meet the ledger's minimum value, which the
- * builder adds when the lovelace here is below it.
+ * What one refill of `payout` owes the treasury, in the budget asset: the
+ * larger of the floor and the rate (the lovelace floor for an ADA vault, the
+ * token's listed floor for a token vault). The fee output also needs the
+ * ledger's minimum ADA; see `Vault.quote`.
  */
-export function feeOwed(
-  payout: bigint,
-  fee: FeeConfig,
-  budget: BudgetAsset,
-): { lovelace: bigint; token: bigint } {
+export function feeOwed(payout: bigint, fee: FeeConfig, budget: BudgetAsset): bigint {
   const rate = rateFee(payout, fee.rateBps);
-  if (budget.policyId === "") {
-    return { lovelace: rate > fee.floor ? rate : fee.floor, token: 0n };
-  }
-  return { lovelace: fee.floor, token: rate };
+  const floor = budget.policyId === ""
+    ? fee.floor
+    : (fee.tokenFloors.find((t) => t.unit === unitOf(budget))?.floor ?? 0n);
+  return rate > floor ? rate : floor;
 }
 
 export function periodEnd(time: number, interval: number): number {
@@ -570,6 +584,8 @@ export type SpendOptions = {
   validUntil?: number;
   signers?: string[];
   feeOverride?: { address?: string; tag?: string; lovelace?: bigint; token?: bigint };
+  /** Other assets to take from the vault into the payout (only an attack does this). */
+  payoutExtra?: Asset[];
   nextOverride?: BudgetState;
 };
 
@@ -911,7 +927,7 @@ export class Vault {
     scripts.forEach((script, i) => {
       const out = built.outputs.find((o) => (o as { label?: string }).label === `ref${i}`);
       if (!out) throw new Error("Reference script output missing from the built transaction");
-      refs[hashOf(script)] = { txHash: built.txHash, outputIndex: out.outputIndex, size: script.code.length / 2 };
+      refs[hashOf(script)] = { txHash: built.txHash, outputIndex: out.outputIndex };
     });
     return { built, refs };
   }
@@ -966,32 +982,36 @@ export class Vault {
     const budget = this.deployment.budget;
     const unit = unitOf(budget);
     const owed = feeOwed(amount, fee, budget);
-    const feeToken = override.token ?? owed.token;
-    const tokenPart: Asset[] = budget.policyId !== "" && feeToken > 0n ? [{ unit, quantity: feeToken.toString() }] : [];
+    const ada = budget.policyId === "";
+    const feeToken = ada ? 0n : (override.token ?? owed);
+    const tokenPart: Asset[] = !ada && feeToken > 0n ? [{ unit, quantity: feeToken.toString() }] : [];
     const minAda = (lovelace: bigint) =>
       minCoin(
         output({
           address: override.address ?? fee.treasury,
-          value: [{ unit: "lovelace", quantity: lovelace.toString() }, ...tokenPart],
+          // Mesh refuses a zero quantity; with none, the output holds only the tokens.
+          value: [...(lovelace > 0n ? [{ unit: "lovelace", quantity: lovelace.toString() }] : []), ...tokenPart],
           datum: { type: "inline", data: override.tag ?? this.walletHash },
         }),
         { coinsPerUtxoSize: params.coinsPerUtxoSize },
       );
-    let feeLovelace = override.lovelace ?? owed.lovelace;
+    // ADA vault: the fee is lovelace, at least the output's minimum. Token
+    // vault: the fee is in the token, and the output's minimum ADA comes from
+    // the agent's float and is not part of the fee.
+    let feeLovelace = override.lovelace ?? (ada ? owed : 0n);
     if (override.lovelace === undefined) {
       // The minimum depends on the lovelace field's own size; one more pass settles it.
       feeLovelace = maxBig(feeLovelace, minAda(feeLovelace));
       feeLovelace = maxBig(feeLovelace, minAda(feeLovelace));
     }
     const feeOut: Asset[] = [{ unit: "lovelace", quantity: feeLovelace.toString() }, ...tokenPart];
-    // A token vault keeps its ADA: the fee's ADA comes from the agent's float.
-    const feeFromVault = budget.policyId === "" ? feeLovelace : feeToken > 0n ? feeToken : 0n;
+    const feeFromVault = ada ? feeLovelace : feeToken;
     const outflow = amount + feeFromVault;
     return {
       feeOut,
       feeFromVault,
       outflow,
-      floatLovelace: budget.policyId === "" ? 0n : feeLovelace,
+      floatLovelace: ada ? 0n : feeLovelace,
       needsCosign: outflow > this.deployment.cosignAbove,
     };
   }
@@ -1014,7 +1034,7 @@ export class Vault {
     const override = opts.feeOverride ?? {};
     const quote = await this.quote(amount, override);
 
-    const payout: Asset[] = [{ unit, quantity: amount.toString() }];
+    const payout: Asset[] = mergeAssets([{ unit, quantity: amount.toString() }], opts.payoutExtra ?? []);
     const fromVault: Asset[] = this.deployment.budget.policyId === ""
       ? quote.feeOut
       : quote.feeOut.filter((a) => a.unit !== "lovelace");
@@ -1088,8 +1108,9 @@ export function withReferenceScripts(parts: PartEntry[], refs: Record<string, Sc
         type: "reference",
         input: { transaction_id: r.txHash, index: r.outputIndex },
         version: o.version,
+        // No size: the builder reads the reference output for it, and the
+        // size it checks is the stored form's, which is not the code's length.
         scriptHash: o.scriptHash,
-        scriptSize: r.size,
       };
     }
     const copy: Record<string, unknown> = {};
