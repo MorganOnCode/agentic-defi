@@ -48,7 +48,7 @@ export type NodeEnv = {
   provider: ProviderConfig;
 };
 
-export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): NodeEnv {
+export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".env"]): NodeEnv {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
