@@ -111,6 +111,7 @@ just refill agent-1 10                   # the agent refills its float
 just demo-seller &                       # a paid API answering HTTP 402
 just demo-agent agent-1 3                # the agent buys three calls, refilling itself
 just try agent-1 100                     # shows the rule refusing an over-budget refill
+just vault-limits agent-1 30 10 14       # owner lowers the budget to 30 ADA a day, co-sign above 10, new 14-day key
 just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
 ```

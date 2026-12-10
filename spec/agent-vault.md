@@ -133,6 +133,20 @@ In practice the ledger's minimum output value for an ADA fee output (about
 1.1 ADA with its tag) is above the 1 ADA floor ceiling, so an ADA vault's
 treasury receives at least that much per refill whatever the config says.
 
+## Changing limits
+
+The owner changes a vault's limits (budget, period, co-sign amount, key or
+expiry, allowed sellers, network fee cap) with the wallet's
+`UpdatePermissions`, which checks only the admin key. The transaction swaps
+the rule instance for one with the new parameters: it registers the new
+instance (its `publish` accepts only valid parameters and an empty state) and
+unregisters the old one, and likewise the allow-list or fee cap when sellers
+or the fee cap change. The vault's address, NFT and funds stay. The new
+instance starts with `{ period: 0, acc_spend: 0 }`, so the spend already
+counted in the current period is not carried over: lowering limits mid-period
+can let the agent spend up to the new budget again in that period. The agent
+cannot do this; no fee is paid.
+
 ## Fleet freeze
 
 The owner proposes, then applies, a fleet Settings value whose `threshold` is
@@ -155,7 +169,7 @@ apply as soon as its proposal window closes.
 | Deposit | Anyone | Wallet `Deposit` | No |
 | Refill the float, or pay an allowed seller | Agent (plus owner above `cosign_above`) | Wallet `Spend`, all spenders | Yes |
 | Freeze or unfreeze the fleet | Owner | Settings propose, then apply | No |
-| Change limits (swap rule instance) | Owner | Wallet `UpdatePermissions`, publish and unregister | No |
+| Change limits (swap rule instance) | Owner | Wallet `UpdatePermissions`, publish the new instance and unregister the old | No |
 | Close vault | Owner | Wallet `Close` and burn, spender unregistration | No |
 | Change fee config | Protocol | Settings propose, then apply after the delay | No |
 
