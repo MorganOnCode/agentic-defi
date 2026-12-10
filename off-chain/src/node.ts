@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { config as loadDotenv } from "dotenv";
@@ -179,10 +180,70 @@ export function loadDeployment(name: string): DeploymentRecord | null {
   return existsSync(path) ? parseDeployment(readFileSync(path, "utf-8")) : null;
 }
 
-export function saveDeployment(d: DeploymentRecord): void {
+function saveDeployment(d: DeploymentRecord): void {
   const path = deploymentPath(d.network);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, serializeDeployment(d));
+}
+
+const LOCK_FILE = "../deployments/.lock";
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Run `change` while holding the lock on the local records (the deployment
+ * records and the agent keys). It is held only for a synchronous
+ * read-change-write, never across a network wait, so one command's chain
+ * confirmation never holds up another, such as a freeze. Taking the lock is
+ * an exclusive create; releasing it removes only the file this call created.
+ * A lock whose process has died is not taken over: two processes could both
+ * see it dead and remove each other's new lock, so a person removes it.
+ */
+export function withRecordLock<T>(change: () => T): T {
+  mkdirSync(dirname(LOCK_FILE), { recursive: true });
+  const token = `${process.pid} ${randomBytes(8).toString("hex")}`;
+  const until = Date.now() + 10_000;
+  for (;;) {
+    try {
+      writeFileSync(LOCK_FILE, token, { flag: "wx" });
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      if (Date.now() > until) {
+        const pid = Number(readFileSync(LOCK_FILE, "utf-8").split(" ")[0]);
+        throw new Error(
+          processAlive(pid)
+            ? `Process ${pid} holds ${LOCK_FILE}; try again`
+            : `${LOCK_FILE} was left by process ${pid}, which has exited; remove it if no other command is running`,
+        );
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    return change();
+  } finally {
+    if (readFileSync(LOCK_FILE, "utf-8") === token) rmSync(LOCK_FILE);
+  }
+}
+
+/**
+ * Change the deployment record `name` as it is on disk now: `change` gets
+ * the current record (null when there is none) and returns the one to save.
+ */
+export function updateDeployment(name: string, change: (current: DeploymentRecord | null) => DeploymentRecord): DeploymentRecord {
+  return withRecordLock(() => {
+    const next = change(loadDeployment(name));
+    saveDeployment(next);
+    return next;
+  });
 }
 
 /** Refills waiting for a co-sign, one git-ignored folder per deployment. */
@@ -211,8 +272,20 @@ export function loadAgentKeys(): Record<string, string> {
   return existsSync(AGENT_KEYS_FILE) ? JSON.parse(readFileSync(AGENT_KEYS_FILE, "utf-8")) : {};
 }
 
-export function saveAgentKeys(keys: Record<string, string>): void {
+function saveAgentKeys(keys: Record<string, string>): void {
   writeFileSync(AGENT_KEYS_FILE, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** The key of agent `name`, made and saved first if there is none yet. */
+export function ensureAgentKey(name: string, make: () => string): string {
+  return withRecordLock(() => {
+    const keys = loadAgentKeys();
+    if (!keys[name]) {
+      keys[name] = make();
+      saveAgentKeys(keys);
+    }
+    return keys[name]!;
+  });
 }
 
 // ------------------------------------------------------------ waiting

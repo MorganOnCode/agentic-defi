@@ -1,17 +1,17 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 
 import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError, type ScriptFailure } from "@meshsdk/core";
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { trailCsv, trailFileName, trailRows, vaultHistory } from "./history.js";
+import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
   type ChainProvider,
   createProvider,
   deploymentName,
   describeProvider,
+  ensureAgentKey,
   loadAgentKeys,
   loadDeployment,
   loadEnv,
@@ -21,8 +21,7 @@ import {
   queueWriter,
   type NodeEnv,
   resolveNetwork,
-  saveAgentKeys,
-  saveDeployment,
+  updateDeployment,
   secret,
   waitForTx,
   walletFromMnemonic,
@@ -90,9 +89,19 @@ function record(c: Ctx): DeploymentRecord {
   return d;
 }
 
-function logTx(d: DeploymentRecord, label: string, txHash: string): void {
-  d.txs.push({ label, txHash, at: new Date().toISOString() });
-  saveDeployment(d);
+/**
+ * Log a confirmed transaction in the record as it is on disk now, after
+ * `change` (if any) applies this command's own update to it: never a save of
+ * the copy loaded at the start, which another command may have changed since.
+ */
+function logTx(d: DeploymentRecord, label: string, txHash: string, change: (current: DeploymentRecord) => void = () => {}): void {
+  const saved = updateDeployment(d.network, (current) => {
+    const next = current ?? d;
+    change(next);
+    next.txs.push({ label, txHash, at: new Date().toISOString() });
+    return next;
+  });
+  Object.assign(d, saved);
   console.log(`  ${label}: ${txHash}`);
 }
 
@@ -180,7 +189,10 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       applyDelay: Number(delay),
     });
     const d: DeploymentRecord = { network: name, protocol: { ...deployment, treasury }, vaults: [], txs: [] };
-    logTx(d, "protocol fee Settings launched", await send(c, built));
+    const hash = await send(c, built);
+    logTx(d, "protocol fee Settings launched", hash, (current) => {
+      if (current !== d) throw new Error(`deployments/${name}.json was created meanwhile; this launch (${hash}) is not recorded`);
+    });
     console.log(`Fee: ${fee.rateBps} bps, floor ${ada(fee.floor)}, to ${treasury}; changes wait ${Number(delay) / HOUR} h`);
   },
 
@@ -194,8 +206,11 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       current: fleetConfigData(d.vaults.map((v) => v.agent)),
       applyDelay: 0,
     });
-    d.fleet = deployment;
-    logTx(d, "fleet Settings launched", await send(c, built));
+    const hash = await send(c, built);
+    logTx(d, "fleet Settings launched", hash, (current) => {
+      if (current.fleet) throw new Error(`A fleet was recorded meanwhile; this launch (${hash}) is not recorded`);
+      current.fleet = deployment;
+    });
   },
 
   /**
@@ -205,9 +220,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     if (!name || !deposit) throw new Error("usage: vault-create <name> <budgetAda> <periodHours> <cosignAboveAda> <expiryDays> <depositAda> [seller...]");
     const d = record(c);
     if (d.vaults.some((v) => v.name === name)) throw new Error(`Vault ${name} exists`);
-    const keys = loadAgentKeys();
-    keys[name] ??= newMnemonic();
-    saveAgentKeys(keys);
+    ensureAgentKey(name, newMnemonic);
     const agent = await agentWallet(c, name);
     const float = await agent.getChangeAddress();
     const { deserializeAddress } = await import("@meshsdk/core");
@@ -240,13 +253,15 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
 
     const vault = new Vault(c.input, plan, contextOf(d));
     const built = await vault.create(owner, [{ unit: "lovelace", quantity: toLovelace(deposit).toString() }], 5n * ADA);
-    d.vaults.push(plan);
-    logTx(d, `vault ${name} created`, await send(c, built, vault.address));
+    logTx(d, `vault ${name} created`, await send(c, built, vault.address), (current) => {
+      if (current.vaults.some((v) => v.name === name)) throw new Error(`A vault named ${name} was recorded meanwhile; this one (${vault.address}) is not`);
+      current.vaults.push(plan);
+    });
 
     const refs = await vault.publishReferenceScripts(owner);
-    logTx(d, `vault ${name} reference scripts`, await send(c, refs.built));
-    plan.refs = refs.refs;
-    saveDeployment(d);
+    logTx(d, `vault ${name} reference scripts`, await send(c, refs.built), (current) => {
+      current.vaults = current.vaults.map((v) => (v.name === name ? { ...v, refs: refs.refs } : v));
+    });
     console.log(`Vault ${name}: ${vault.address}\n  agent float: ${float}\n  policy (wallet NFT): ${vault.walletHash}`);
   },
 
@@ -269,8 +284,9 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     };
     const { built, deployment } = await vault.changeLimits(await ownerWallet(c), next);
     const hash = await send(c, built, vault.address);
-    d.vaults = d.vaults.map((v) => (v.name === name ? deployment : v));
-    logTx(d, `vault ${name} limits changed`, hash);
+    logTx(d, `vault ${name} limits changed`, hash, (current) => {
+      current.vaults = current.vaults.map((v) => (v.name === name ? deployment : v));
+    });
     console.log(`Vault ${name}: ${showBudget(next, next.maxSpend)} a period, co-sign above ${showBudget(next, next.cosignAbove)}, key until ${new Date(next.expiresAt).toISOString()}`);
   },
 
@@ -286,13 +302,18 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const vault = vaultOf(c, d, name);
     const history = await vaultHistory(vault, d.protocol.treasury);
-    const rows = trailRows(name, history);
+    const files = trailFiles(name, history);
     const out = dir ?? `trails/${deploymentName(c.env)}`;
     const file = `${out}/${trailFileName(name)}`;
     mkdirSync(out, { recursive: true });
-    writeFileSync(`${file}.csv`, trailCsv(rows));
-    writeFileSync(`${file}.json`, `${JSON.stringify({ vault: name, complete: history.complete, gaps: history.gaps, rows }, null, 2)}\n`);
-    console.log(`${rows.length} disbursement(s) of ${name} written to ${file}.csv and .json`);
+    writeFileSync(`${file}.json`, files.json);
+    if (files.csv === undefined) {
+      rmSync(`${file}.csv`, { force: true });
+      console.log(`No disbursement of ${name} read, and the reading is not complete: only ${file}.json is written`);
+    } else {
+      writeFileSync(`${file}.csv`, files.csv);
+      console.log(`${history.spends.length} disbursement(s) of ${name} written to ${file}.csv and .json`);
+    }
     if (!history.complete) console.log(`Not checked as complete:\n  ${history.gaps.join("\n  ")}`);
   },
 
@@ -465,47 +486,6 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   },
 };
 
-/** Commands that never write the deployment record, the agent keys or the co-sign queue. */
-const READ_ONLY = new Set(["wallets", "status", "pending", "trail", "try"]);
-
-const LOCK_FILE = "../deployments/.cli.lock";
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * Hold one lock for the whole run of a writing command. Every writer loads the
- * record, waits on chain for minutes, then saves the whole file back, so two
- * overlapping runs would otherwise drop the first one's vault, key or
- * transaction log. A lock left by a process that has died is taken over.
- */
-function takeLock(cmd: string): () => void {
-  mkdirSync(dirname(LOCK_FILE), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(LOCK_FILE, `${process.pid} ${cmd}\n`, { flag: "wx" });
-      const onExit = () => rmSync(LOCK_FILE, { force: true });
-      process.once("exit", onExit);
-      return () => {
-        process.off("exit", onExit);
-        onExit();
-      };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const [pid, holder] = readFileSync(LOCK_FILE, "utf-8").trim().split(" ");
-      if (processAlive(Number(pid))) throw new Error(`Another command (${holder}, process ${pid}) is changing the deployment; run this once it finishes`);
-      rmSync(LOCK_FILE, { force: true });
-    }
-  }
-  throw new Error(`Could not take ${LOCK_FILE}`);
-}
-
 async function main(): Promise<void> {
   const [cmd = "status", ...args] = process.argv.slice(2);
   const run = commands[cmd];
@@ -513,12 +493,7 @@ async function main(): Promise<void> {
     console.log(`Commands: ${Object.keys(commands).join(", ")}`);
     process.exit(1);
   }
-  const release = READ_ONLY.has(cmd) ? () => {} : takeLock(cmd);
-  try {
-    await run(await context(), args);
-  } finally {
-    release();
-  }
+  await run(await context(), args);
 }
 
 main().catch((err) => {
