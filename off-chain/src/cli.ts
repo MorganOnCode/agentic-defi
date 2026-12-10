@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError, type ScriptFailure } from "@meshsdk/core";
+import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluationError, type ScriptFailure, TxBuilder } from "@meshsdk/core";
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
@@ -133,7 +133,25 @@ async function send(c: Ctx, built: BuiltTx, address?: string): Promise<string> {
   return built.txHash;
 }
 
-/** Propose a Settings change, wait out its window, apply it. */
+/**
+ * Log a transaction already on chain without letting a failed local write
+ * stop the steps after it: the failure is reported and the command exits
+ * non-zero at the end.
+ */
+function logConfirmed(d: DeploymentRecord, label: string, txHash: string): void {
+  try {
+    logTx(d, label, txHash);
+  } catch (e) {
+    console.error(`  ${label}: ${txHash} is on chain but not logged: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * Propose a Settings change, wait out its window, apply it. The apply depends
+ * only on the proposal on chain, never on the local log, so a freeze goes
+ * through even when the record cannot be written.
+ */
 async function proposeAndApply<P extends { built: BuiltTx; applyAfter: number }>(
   c: Ctx,
   d: DeploymentRecord,
@@ -142,14 +160,14 @@ async function proposeAndApply<P extends { built: BuiltTx; applyAfter: number }>
   apply: (proposed: P) => Promise<BuiltTx>,
 ): Promise<void> {
   const p = await propose();
-  logTx(d, `${label} (propose)`, await send(c, p.built));
+  logConfirmed(d, `${label} (propose)`, await send(c, p.built));
   process.stdout.write(`  waiting until ${new Date(p.applyAfter).toISOString()} to apply`);
   while ((await chainTime(c.provider)) < p.applyAfter) {
     process.stdout.write(".");
     await new Promise((r) => setTimeout(r, 5000));
   }
   console.log("");
-  logTx(d, `${label} (apply)`, await send(c, await apply(p)));
+  logConfirmed(d, `${label} (apply)`, await send(c, await apply(p)));
 }
 
 // ------------------------------------------------------------ commands
@@ -166,6 +184,19 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     for (const name of Object.keys(loadAgentKeys())) {
       console.log(`  agent ${name}: ${await (await agentWallet(c, name)).getChangeAddress()}`);
     }
+  },
+
+  /** fund-protocol <ada>: the owner sends ADA to the protocol's wallet, which pays for its Settings. */
+  async "fund-protocol"(c, [amount]) {
+    if (!amount) throw new Error("usage: fund-protocol <ada>");
+    const to = await (await protocolWallet(c)).getChangeAddress();
+    const owner = await ownerWallet(c);
+    if (to === (await owner.getChangeAddress())) return console.log("The protocol uses the owner's wallet; nothing to send.");
+    const built = await new TxBuilder({ network: c.network, provider: c.provider }).build(
+      [output({ address: to, value: [{ unit: "lovelace", quantity: toLovelace(amount).toString() }] })],
+      { payer: owner },
+    );
+    console.log(`  ${ada(toLovelace(amount))} to the protocol wallet: ${await send(c, built, to)}`);
   },
 
   /** protocol-init <rateBps> <floorLovelace> [applyDelayMs] [treasury] */
