@@ -19,7 +19,9 @@ function readEnvNetwork(): string | undefined {
 }
 
 function localFiles(): Plugin {
-  const pendingDir = resolve(root, "off-chain", "pending");
+  // The CLI queues refills per deployment; ids are transaction hashes only.
+  const pendingDir = resolve(root, "off-chain", "pending", network);
+  const pendingId = /^[0-9a-f]{64}$/;
   return {
     name: "agent-console-local-files",
     configureServer(server) {
@@ -38,11 +40,11 @@ function localFiles(): Plugin {
         if (req.url === "/api/pending" && req.method === "GET") {
           if (!existsSync(pendingDir)) return json(200, []);
           const items = readdirSync(pendingDir)
-            .filter((f) => f.endsWith(".json"))
+            .filter((f) => f.endsWith(".json") && pendingId.test(f.slice(0, -5)))
             .map((f) => JSON.parse(readFileSync(resolve(pendingDir, f), "utf-8")));
           return json(200, items);
         }
-        const done = /^\/api\/pending\/([\w-]+)$/.exec(req.url ?? "");
+        const done = /^\/api\/pending\/([0-9a-f]{64})$/.exec(req.url ?? "");
         if (done && req.method === "DELETE") {
           rmSync(resolve(pendingDir, `${done[1]}.json`), { force: true });
           return json(200, { removed: done[1] });

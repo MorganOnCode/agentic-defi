@@ -23,10 +23,19 @@ export async function connectWallet(name: string): Promise<ConnectedWallet> {
   return { name, api: await entry.enable() };
 }
 
-/** Add the owner's signature to a transaction the agent signed, then submit it. */
-export async function signAndSubmitPartial(wallet: ConnectedWallet, partialTx: string): Promise<string> {
+/**
+ * Add the owner's signature to a transaction the agent signed, then submit it
+ * through the wallet, or through `fallback` when the wallet cannot submit.
+ * The submit route is settled before the wallet is asked to sign, so a wallet
+ * never produces a signature that cannot be used.
+ */
+export async function signAndSubmitPartial(
+  wallet: ConnectedWallet,
+  partialTx: string,
+  fallback?: (tx: string) => Promise<string>,
+): Promise<string> {
+  const submit = wallet.api.submitTx ? (tx: string) => wallet.api.submitTx!(tx) : fallback;
+  if (!submit) throw new Error(`${wallet.name} cannot submit transactions and no other route is set`);
   const witnessSet = await wallet.api.signTx(partialTx, true);
-  const signed = await addWitnesses(partialTx, witnessSet);
-  if (!wallet.api.submitTx) throw new Error(`${wallet.name} cannot submit transactions`);
-  return wallet.api.submitTx(signed);
+  return submit(await addWitnesses(partialTx, witnessSet));
 }

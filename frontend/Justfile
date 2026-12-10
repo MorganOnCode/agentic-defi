@@ -8,14 +8,18 @@
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
-build: _install
+# The console imports the off-chain package from its dist/, so build it first.
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+build: _offchain _install
     @npm run --silent build
 
-test: _install
+test: _offchain _install
     @npm run --silent typecheck
 
 # Serve the console (http://127.0.0.1:5173 by default; FRONTEND_PORT moves it).
-serve: _install
+serve: _offchain _install
     npx vite
 
 clean:

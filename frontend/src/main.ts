@@ -7,14 +7,21 @@ import {
   chainTime,
   contextOf,
   type DeploymentRecord,
+  feesByAsset,
   Fleet,
+  fleetOf,
+  floatHoldings,
   lossLimit,
   parseDeployment,
   type PendingCosign,
   periodEnd,
   ProtocolFee,
+  unitOf,
   Vault,
   type VaultDeployment,
+  type VaultSpend,
+  vaultSpends,
+  verifyPending,
 } from "agentic-defi-off-chain";
 
 import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPartial } from "./wallet";
@@ -28,19 +35,26 @@ const env = import.meta.env as Record<string, string | undefined>;
 const network = (env.CARDANO_NETWORK ?? "preprod").trim() as "preprod" | "preview" | "mainnet";
 const blockfrostKey = (env.BLOCKFROST_PROJECT_ID ?? "").trim();
 const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
-const koiosBase = network === "mainnet" ? "https://api.koios.rest/api/v1" : `https://${network}.koios.rest/api/v1`;
 
 const provider = blockfrostKey
   ? new BlockfrostProvider(blockfrostKey)
-  : koiosKey
-    ? new KoiosProvider(network === "mainnet" ? "api" : network, koiosKey)
-    : new KoiosProvider(koiosBase);
+  : // A network name, not a URL (Mesh treats any URL as mainnet); without a
+    // key it sends no Authorization header, which the public API accepts.
+    new KoiosProvider(network === "mainnet" ? "api" : network, (koiosKey || undefined) as string);
 const providerName = blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
 const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, network };
 
 const explorer = (hash: string) =>
   `https://${network === "mainnet" ? "" : `${network}.`}cardanoscan.io/transaction/${hash}`;
 const ada = (l: bigint) => `${(Number(l) / 1e6).toLocaleString("en", { maximumFractionDigits: 2 })} ADA`;
+
+/** A quantity of `unit` for people: ADA for lovelace, else token units with the asset name. */
+function amountOf(unit: string, quantity: bigint): string {
+  if (unit === "lovelace") return ada(quantity);
+  const name = unit.slice(56);
+  const label = /^([0-9a-f]{2})+$/.test(name) ? new TextDecoder().decode(Uint8Array.from(name.match(/../g)!.map((b) => parseInt(b, 16)))) : "";
+  return `${quantity.toLocaleString("en")} ${label || `${unit.slice(0, 8)}…`}`;
+}
 const short = (h: string) => `${h.slice(0, 8)}…${h.slice(-6)}`;
 const when = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 
@@ -51,32 +65,11 @@ function h(tag: string, attrs: Record<string, string> = {}, ...children: (Node |
   return el;
 }
 
-/** Transactions at an address, newest first. */
-async function recentTxs(address: string, count = 6): Promise<{ txHash: string; time: number }[]> {
-  if (blockfrostKey) {
-    const rows = (await provider.get(`addresses/${address}/transactions?order=desc&count=${count}`)) as {
-      tx_hash: string;
-      block_time: number;
-    }[];
-    return rows.map((r) => ({ txHash: r.tx_hash, time: r.block_time * 1000 }));
-  }
-  const res = await fetch(`${koiosBase}/address_txs`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(koiosKey ? { authorization: `Bearer ${koiosKey}` } : {}) },
-    body: JSON.stringify({ _addresses: [address] }),
-  });
-  const rows = (await res.json()) as { tx_hash: string; block_time: number }[];
-  return rows
-    .sort((a, b) => b.block_time - a.block_time)
-    .slice(0, count)
-    .map((r) => ({ txHash: r.tx_hash, time: r.block_time * 1000 }));
-}
-
 let wallet: ConnectedWallet | null = null;
 const status = h("p", { class: "status", role: "status" });
 const say = (text: string) => (status.textContent = text);
 
-async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number): Promise<HTMLElement> {
+async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, spends: VaultSpend[]): Promise<HTMLElement> {
   const vault = new Vault(input, v, contextOf(d));
   const state = await vault.read();
   const card = h("section", { class: "card agent" }, h("h3", {}, v.name));
@@ -84,11 +77,9 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number): 
     card.append(h("p", { class: "muted" }, "Closed by the owner."));
     return card;
   }
-  const floatUtxos = await provider.fetchAddressUTxOs(v.float);
-  const float = floatUtxos
-    .flatMap((u) => u.output.amount)
-    .filter((a) => a.unit === "lovelace")
-    .reduce((s, a) => s + BigInt(a.quantity), 0n);
+  const unit = unitOf(v.budget);
+  const show = (q: bigint) => amountOf(unit, q);
+  const float = await floatHoldings(vault);
   const left = budgetLeft(v, state.state, now);
   const used = Number(v.maxSpend - left) / Number(v.maxSpend);
   const expired = now >= v.expiresAt;
@@ -102,50 +93,56 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number): 
       "dl",
       {},
       h("dt", {}, "Budget left"),
-      h("dd", {}, `${ada(left)} of ${ada(v.maxSpend)} until ${when(periodEnd(now, v.interval))}`),
+      h("dd", {}, `${show(left)} of ${show(v.maxSpend)} until ${when(periodEnd(now, v.interval))}`),
       h("dt", {}, "Float"),
-      h("dd", {}, ada(float)),
+      h("dd", {}, unit === "lovelace" ? ada(float.lovelace) : `${show(float.budget)} and ${ada(float.lovelace)} for fees`),
       h("dt", {}, "Loss limit"),
-      h("dd", { class: "strong" }, ada(lossLimit(v, state.state, now, float))),
+      h("dd", { class: "strong" }, show(lossLimit(v, state.state, now, float.budget))),
       h("dt", {}, "Key expires"),
       h("dd", { class: expired ? "bad" : "" }, expired ? `expired ${when(v.expiresAt)}` : when(v.expiresAt)),
       h("dt", {}, "In the vault"),
-      h("dd", {}, ada(state.balance)),
+      h("dd", {}, show(state.balance)),
       h("dt", {}, "Owner co-signs above"),
-      h("dd", {}, ada(v.cosignAbove)),
+      h("dd", {}, show(v.cosignAbove)),
     ),
   );
   const list = h("ul", { class: "txs" });
-  for (const t of await recentTxs(vault.address)) {
-    list.append(h("li", {}, h("a", { href: explorer(t.txHash), target: "_blank", rel: "noreferrer" }, short(t.txHash)), ` ${when(t.time)}`));
+  for (const sp of [...spends].reverse().slice(0, 6)) {
+    const to = sp.recipients
+      .map((r) => (r.address === v.float ? "float" : v.sellers.includes(r.address) ? `seller ${short(r.address)}` : short(r.address)))
+      .join(", ");
+    list.append(
+      h(
+        "li",
+        {},
+        h("a", { href: explorer(sp.txHash), target: "_blank", rel: "noreferrer" }, short(sp.txHash)),
+        ` ${show(sp.outflow)} to ${to}${sp.time ? `, ${when(sp.time)}` : ""}`,
+      ),
+    );
   }
-  card.append(h("h4", {}, "Recent vault transactions"), list);
+  if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
+  card.append(h("h4", {}, "Recent spends (fee included)"), list);
   return card;
 }
 
-async function feesPanel(d: DeploymentRecord): Promise<HTMLElement> {
+async function feesPanel(d: DeploymentRecord, spendsByVault: Map<string, VaultSpend[]>): Promise<HTMLElement> {
   const protocol = new ProtocolFee(input, d.protocol);
   const fee = await protocol.read();
-  const vaults = d.vaults.map((v) => ({ v, hash: new Vault(input, v, contextOf(d)).walletHash }));
-  const utxos = await provider.fetchAddressUTxOs(d.protocol.treasury);
-  let total = 0n;
-  const byVault = new Map<string, { count: number; lovelace: bigint }>();
-  for (const u of utxos) {
-    const match = vaults.find((x) => u.output.plutusData?.includes(x.hash));
-    if (!match) continue;
-    const l = u.output.amount.filter((a) => a.unit === "lovelace").reduce((s, a) => s + BigInt(a.quantity), 0n);
-    total += l;
-    const row = byVault.get(match.v.name) ?? { count: 0, lovelace: 0n };
-    byVault.set(match.v.name, { count: row.count + 1, lovelace: row.lovelace + l });
-  }
+  const all = [...spendsByVault.values()].flat();
+  const total = feesByAsset(all);
   const rows = h("ul", { class: "plain" });
-  for (const [name, r] of byVault) rows.append(h("li", {}, `${name}: ${r.count} refills, ${ada(r.lovelace)}`));
+  for (const [name, spends] of spendsByVault) {
+    if (spends.length === 0) continue;
+    const parts = [...feesByAsset(spends)].map(([unit, q]) => amountOf(unit, q)).join(" + ");
+    rows.append(h("li", {}, `${name}: ${spends.length} spend(s), ${parts}`));
+  }
+  const headline = total.size === 0 ? ada(0n) : [...total].map(([unit, q]) => amountOf(unit, q)).join(" + ");
   return h(
     "section",
     { class: "card" },
     h("h2", {}, "Protocol fees earned"),
-    h("p", { class: "big" }, ada(total)),
-    h("p", { class: "muted" }, `Tagged fee outputs held at the treasury, from ${byVault.size} vault(s).`),
+    h("p", { class: "big" }, headline),
+    h("p", { class: "muted" }, `Every confirmed agent spend's tagged fee output, ${all.length} in all, whether or not the treasury has moved it since.`),
     rows,
     h(
       "p",
@@ -157,7 +154,7 @@ async function feesPanel(d: DeploymentRecord): Promise<HTMLElement> {
 }
 
 async function fleetPanel(d: DeploymentRecord): Promise<HTMLElement> {
-  const fleet = new Fleet({ ...input, wallet: wallet?.api }, d.fleet);
+  const fleet = new Fleet({ ...input, wallet: wallet?.api }, fleetOf(d));
   const f = await fleet.read();
   const button = h("button", { type: "button", class: f.frozen ? "" : "danger" }, f.frozen ? "Unfreeze the fleet" : "Freeze every agent");
   button.addEventListener("click", async () => {
@@ -191,7 +188,7 @@ async function fleetPanel(d: DeploymentRecord): Promise<HTMLElement> {
   );
 }
 
-async function pendingPanel(): Promise<HTMLElement> {
+async function pendingPanel(d: DeploymentRecord, now: number): Promise<HTMLElement> {
   const items = (await (await fetch("/api/pending")).json()) as PendingCosign[];
   const card = h("section", { class: "card" }, h("h2", {}, "Waiting for your co-sign"));
   if (items.length === 0) {
@@ -199,11 +196,20 @@ async function pendingPanel(): Promise<HTMLElement> {
     return card;
   }
   for (const p of items) {
-    const button = h("button", { type: "button" }, "Co-sign and submit");
+    const v = d.vaults.find((x) => x.name === p.vault);
+    const amount = amountOf(p.unit, BigInt(p.amount));
+    const fee = amountOf(p.unit, BigInt(p.fee));
+    const expired = now >= p.validUntil;
+    const button = h("button", { type: "button" }, expired ? "Expired" : "Check, co-sign and submit");
+    if (expired || !v) button.setAttribute("disabled", "");
     button.addEventListener("click", async () => {
       if (!wallet) return say("Connect the owner's wallet first.");
+      if (!v) return;
       try {
-        const hash = await signAndSubmitPartial(wallet, p.partialTx);
+        // Sign only what the request says: the transaction itself is checked.
+        const problems = await verifyPending(new Vault(input, v, contextOf(d)), p, await chainTime(provider));
+        if (problems.length > 0) return say(`Not signed: ${problems.join("; ")}`);
+        const hash = await signAndSubmitPartial(wallet, p.partialTx, (tx) => provider.submitTx(tx));
         await fetch(`/api/pending/${p.id}`, { method: "DELETE" });
         say(`Submitted ${short(hash)}.`);
       } catch (err) {
@@ -214,7 +220,12 @@ async function pendingPanel(): Promise<HTMLElement> {
       h(
         "div",
         { class: "row" },
-        h("span", {}, `${p.vault}: refill ${ada(BigInt(p.amount))}, valid until ${when(p.validUntil)}`),
+        h(
+          "span",
+          {},
+          `${p.vault}: refill ${amount} to ${v && p.to === v.float ? "its float" : short(p.to)}, fee ${fee}, ` +
+            (expired ? `expired ${when(p.validUntil)}; the agent must ask again` : `valid until ${when(p.validUntil)}`),
+        ),
         button,
       ),
     );
@@ -253,11 +264,16 @@ async function render(): Promise<void> {
   }
   const d = parseDeployment(await res.text());
   const now = await chainTime(provider);
+  const spendsByVault = new Map(
+    await Promise.all(
+      d.vaults.map(async (v) => [v.name, await vaultSpends(new Vault(input, v, contextOf(d)), d.protocol.treasury)] as const),
+    ),
+  );
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
-    feesPanel(d),
-    pendingPanel(),
-    ...d.vaults.map((v) => agentCard(d, v, now)),
+    feesPanel(d, spendsByVault),
+    pendingPanel(d, now),
+    ...d.vaults.map((v) => agentCard(d, v, now, spendsByVault.get(v.name) ?? [])),
   ]);
   app.replaceChildren(
     h(
