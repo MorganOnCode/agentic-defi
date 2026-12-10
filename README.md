@@ -91,7 +91,7 @@ them (`just test-integration`); preprod figures follow the preprod run.
 
 | What | Devnet |
 |------|--------|
-| ADA a vault locks, all refunded on close | 75.48 ADA: 67.97 for its reference scripts, 6 in stake deposits for its three scripts, 1.51 in the vault output |
+| ADA a vault locks | 75.48 ADA: 67.97 in its reference script outputs, which the owner holds and can spend back separately; 6 in stake deposits for its three scripts and 1.51 in the vault output, both returned on close |
 | Network fee per refill, scripts by reference | 0.60 ADA (1.02 ADA with the scripts attached) |
 | Protocol fee output on a small ADA refill | 1.14 ADA: the 1 ADA floor raised to the output's ledger minimum |
 | Freeze to the first refused spend | 23 s, with a 20 s proposal window and no apply delay |

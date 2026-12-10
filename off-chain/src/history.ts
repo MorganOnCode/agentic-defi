@@ -213,10 +213,12 @@ export async function vaultHistory(vault: Vault, treasury: string): Promise<Vaul
         }
         if (before === undefined) gaps.push(`transaction ${tx.hash} spends no vault output read before it`);
       }
+      const prevBefore = prev;
       prev = { ref: `${after.input.txHash}#${after.input.outputIndex}`, held: now };
       const feeOut = outputs.find((u) => u.output.address === treasury && u.output.plutusData === tag);
-      // The creation spends no vault output, so it is never an agent spend.
-      if (!feeOut || creation) continue;
+      // The creation spends no vault output, so it is never an agent spend; an
+      // unreadable first link may be the creation, so it is not counted either.
+      if (!feeOut || creation || (!read && !prevBefore)) continue;
       const outflow = before === undefined ? undefined : before - now;
       // A tagged output beside a deposit or a limits change is not an agent spend.
       if (outflow !== undefined && outflow <= 0n) continue;
