@@ -42,6 +42,10 @@ status: _ready
 wallets: _ready
     npx tsx src/cli.ts wallets
 
+# The owner sends ADA to the protocol's wallet, which pays for its Settings.
+fund-protocol ada: _ready
+    npx tsx src/cli.ts fund-protocol {{ada}}
+
 # The protocol launches its fee Settings: rate in basis points, floor in
 # lovelace, and the delay a fee change must wait (ms). Treasury defaults to the
 # protocol wallet's address.
@@ -106,6 +110,10 @@ try name ada flag="": _ready
     npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
 
 # The demo seller (HTTP 402) and the demo agent that buys from it.
+# The whole demo path on preprod in one go, its output kept in transcript.
+demo-preprod transcript: _ready
+    bash scripts/preprod-demo.sh {{transcript}}
+
 demo-seller: _ready
     npx tsx src/demo/seller.ts
 
