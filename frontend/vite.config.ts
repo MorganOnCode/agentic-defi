@@ -56,7 +56,14 @@ function localFiles(): Plugin {
 export default defineConfig({
   envDir: root,
   envPrefix: ["BLOCKFROST_", "KOIOS_", "CARDANO_NETWORK"],
-  plugins: [nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events", "process"] }), localFiles()],
+  plugins: [nodePolyfills({
+      include: ["buffer", "crypto", "stream", "util", "events", "process"],
+      // With globals on, the plugin rewrites imports in the linked ../off-chain
+      // package's files to its shims, which then resolve from
+      // off-chain/node_modules where the plugin is not installed and the build
+      // fails. src/globals.ts sets the globals instead.
+      globals: { Buffer: false, global: false, process: false },
+    }), localFiles()],
   server: { port: Number(process.env.FRONTEND_PORT ?? 5173), host: "127.0.0.1" },
   build: { target: "es2022" },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },

@@ -26,5 +26,7 @@ export async function connectWallet(name: string): Promise<ConnectedWallet> {
 /** Add the owner's signature to a transaction the agent signed, then submit it. */
 export async function signAndSubmitPartial(wallet: ConnectedWallet, partialTx: string): Promise<string> {
   const witnessSet = await wallet.api.signTx(partialTx, true);
-  return wallet.api.submitTx(await addWitnesses(partialTx, witnessSet));
+  const signed = await addWitnesses(partialTx, witnessSet);
+  if (!wallet.api.submitTx) throw new Error(`${wallet.name} cannot submit transactions`);
+  return wallet.api.submitTx(signed);
 }

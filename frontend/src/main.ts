@@ -1,3 +1,4 @@
+import "./globals";
 import "./style.css";
 
 import { BlockfrostProvider, KoiosProvider, type IFetcher } from "@meshsdk/core";
@@ -32,7 +33,7 @@ const koiosBase = network === "mainnet" ? "https://api.koios.rest/api/v1" : `htt
 const provider = blockfrostKey
   ? new BlockfrostProvider(blockfrostKey)
   : koiosKey
-    ? new KoiosProvider(network, koiosKey)
+    ? new KoiosProvider(network === "mainnet" ? "api" : network, koiosKey)
     : new KoiosProvider(koiosBase);
 const providerName = blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
 const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, network };
