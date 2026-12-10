@@ -175,11 +175,12 @@ lock cannot be cancelled before its recovery time (a day after its end).
 
 ### Give an AI agent its vault over MCP
 
-`mcp/` is an MCP server that holds only the agent's key and offers three
+`mcp/` is an MCP server that holds only the agent's key and offers four
 tools: `vault_budget` (budget left this period, float, co-sign amount, key
 expiry, whether the fleet is frozen), `vault_refill` (move an amount from the
-vault to the float; above the co-sign amount it waits for the owner) and
-`vault_pay` (pay a seller from the float, refilling first when needed). Amounts
+vault to the float; above the co-sign amount it waits for the owner),
+`vault_pay` (pay a seller from the float, refilling first when needed) and
+`vault_pending` (its refills waiting for the owner, and until when). Amounts
 are in the budget asset's smallest unit. The vault enforces every limit on
 chain, so a model calling the tools can spend no more than the key may. Point
 an MCP client's server command at:
@@ -210,9 +211,10 @@ protocol's.
   release into the vault and refuses a diverted release, a claim without the
   vault, an output without the vault's NFT, a token release and unregistering;
   on the devnet a third party cranks, and the node refuses the diversions.
-- `mcp/test/mcp.integration.test.ts`: an MCP client calls the three tools
+- `mcp/test/mcp.integration.test.ts`: an MCP client calls the four tools
   against a vault on the devnet: budget, a refill, a payment, a refill that
-  waits for the co-sign, and a payment refused past the budget.
+  waits for the co-sign and shows in the pending list, and a payment refused
+  past the budget.
 
 ## Upgrade path
 
