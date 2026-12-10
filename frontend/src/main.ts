@@ -90,7 +90,7 @@ function trailDownload(name: string, history: VaultHistory): HTMLElement {
   const download = h("button", { type: "button" }, "Download disbursement trail (CSV)");
   if (history.spends.length === 0) download.setAttribute("disabled", "");
   download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([trailCsv(trailRows(name, history.spends))], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([trailCsv(trailRows(name, history))], { type: "text/csv" }));
     const a = h("a", { href: url, download: `${trailFileName(name)}.csv` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -153,7 +153,7 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, h
         "li",
         {},
         h("a", { href: explorer(sp.txHash), target: "_blank", rel: "noreferrer" }, short(sp.txHash)),
-        ` ${show(sp.payout)} to ${to}, fee ${show(sp.fee)}${sp.time ? `, ${when(sp.time)}` : ""}`,
+        ` ${sp.payout === undefined ? "an amount not read" : show(sp.payout)} to ${to}, fee ${show(sp.fee)}${sp.time ? `, ${when(sp.time)}` : ""}`,
       ),
     );
   }
@@ -162,9 +162,11 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, h
   return card;
 }
 
-async function feesPanel(d: DeploymentRecord, spendsByVault: Map<string, VaultSpend[]>): Promise<HTMLElement> {
+async function feesPanel(d: DeploymentRecord, historyByVault: Map<string, VaultHistory>): Promise<HTMLElement> {
   const protocol = new ProtocolFee(input, d.protocol);
   const fee = await protocol.read();
+  const spendsByVault = new Map([...historyByVault].map(([name, x]) => [name, x.spends]));
+  const incomplete = [...historyByVault].filter(([, x]) => !x.complete).map(([name]) => name);
   const all = [...spendsByVault.values()].flat();
   const total = feesByAsset(all);
   const rows = h("ul", { class: "plain" });
@@ -179,11 +181,14 @@ async function feesPanel(d: DeploymentRecord, spendsByVault: Map<string, VaultSp
     "section",
     { class: "card" },
     h("h2", {}, "Protocol fees earned"),
-    h("p", { class: "big" }, headline),
+    h("p", { class: "big" }, incomplete.length > 0 ? `${headline} (at least: history incomplete)` : headline),
+    incomplete.length > 0
+      ? h("p", { class: "bad" }, `The history of ${incomplete.join(", ")} could not be checked as complete, so this total may miss fees.`)
+      : "",
     h(
       "p",
       { class: "muted" },
-      `Every confirmed agent spend's tagged fee output, ${all.length} in all, counted in each vault's budget asset, whether or not the treasury has moved it since.`,
+      `Every confirmed agent spend's tagged fee output read, ${all.length} in all, counted in each vault's budget asset, whether or not the treasury has moved it since.`,
       carrier > 0n ? ` Token-vault fee outputs also carried ${ada(carrier)} of minimum ADA from the agents' floats.` : "",
     ),
     rows,
@@ -333,10 +338,9 @@ async function render(): Promise<void> {
       d.vaults.map(async (v) => [v.name, await vaultHistory(new Vault(input, v, contextOf(d)), d.protocol.treasury)] as const),
     ),
   );
-  const spendsByVault = new Map([...historyByVault].map(([name, x]) => [name, x.spends]));
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
-    feesPanel(d, spendsByVault),
+    feesPanel(d, historyByVault),
     pendingPanel(d, now),
     ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!)),
   ]);

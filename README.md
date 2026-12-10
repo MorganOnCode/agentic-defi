@@ -106,7 +106,10 @@ Koios's public API. The key is handed only to the console the local dev
 server serves; a production build embeds no key and reads Koios's public API.
 Each vault's card, closed vaults included, has a button that downloads
 its disbursement trail as CSV, with a note when the reading could not be
-checked as complete. Owner actions in the console (freeze, co-sign) use a
+checked as complete. Each row names who signed (agent, owner or another key),
+read from the transaction's key witnesses, or "unknown" where the provider
+serves no transaction bytes (a Yaci devnet keeps none by default).
+Owner actions in the console (freeze, co-sign) use a
 CIP-30 browser wallet.
 
 On a machine where port 3001 is taken, set `YACI_NODE_PORT` (for example
