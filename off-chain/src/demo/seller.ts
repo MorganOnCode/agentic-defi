@@ -1,23 +1,27 @@
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
-import { createProvider, loadEnv, secret, waitForTx, walletFromMnemonic } from "../node.js";
+import { createProvider, loadEnv, secret, waitForTx } from "../node.js";
 
 // A demo seller: an HTTP API that answers 402 Payment Required with a price
 // and an address, and serves the resource once it sees a payment of that price
 // to that address on chain. It is the "paid API" the demo agent buys from. It
-// follows the shape of HTTP 402 payments; it is not an x402 facilitator.
+// follows the shape of HTTP 402 payments; it is not an x402 facilitator, and
+// its receipt check is a local demo: it listens on 127.0.0.1 only, and a
+// payment counts once, for whoever shows its hash first.
 //
-//   SELLER_MNEMONIC   the seller's wallet (git-ignored .env.local)
+//   SELLER_ADDRESS    the address payments go to (it never signs, so no key)
 //   SELLER_PORT       default 4402
 //   SELLER_PRICE_ADA  default 1
 
 const env = loadEnv();
 const provider = createProvider(env.provider);
-const wallet = await walletFromMnemonic(provider, env.networkId, secret("SELLER_MNEMONIC"));
-const address = await wallet.getChangeAddress();
+const address = secret("SELLER_ADDRESS");
 const price = BigInt(Math.round(Number(process.env.SELLER_PRICE_ADA ?? "1") * 1e6));
 const port = Number(process.env.SELLER_PORT ?? "4402");
-const spent = new Set<string>();
+// Payments already used, kept across restarts.
+const SPENT_FILE = ".seller-spent";
+const spent = new Set<string>(existsSync(SPENT_FILE) ? readFileSync(SPENT_FILE, "utf-8").split("\n").filter(Boolean) : []);
 
 /** Whether `txHash` pays at least `price` lovelace to this seller. */
 async function paid(txHash: string): Promise<boolean> {
@@ -41,15 +45,23 @@ createServer(async (req, res) => {
   if (!proof) {
     return json(402, { price: price.toString(), unit: "lovelace", payTo: address, network: env.network });
   }
+  if (!/^[0-9a-f]{64}$/.test(proof)) return json(400, { error: "x-payment-tx must be a transaction hash" });
   if (spent.has(proof)) return json(402, { error: "payment already used" });
-  try {
-    if (!(await paid(proof))) return json(402, { error: "payment not found or too small" });
-  } catch {
-    return json(402, { error: "payment not confirmed" });
-  }
+  // Claim the payment before the await, so two requests cannot both use it.
   spent.add(proof);
+  let ok = false;
+  try {
+    ok = await paid(proof);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    spent.delete(proof);
+    return json(402, { error: "payment not found, too small or not confirmed" });
+  }
+  appendFileSync(SPENT_FILE, `${proof}\n`);
   console.log(`served /quote for ${proof}`);
   json(200, { quote: `ADA/USD ${(0.4 + Math.random() / 10).toFixed(4)}`, paidWith: proof });
-}).listen(port, () => {
+}).listen(port, "127.0.0.1", () => {
   console.log(`Demo seller on http://localhost:${port}/quote, ${Number(price) / 1e6} ADA a call to ${address}`);
 });

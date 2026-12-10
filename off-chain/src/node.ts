@@ -12,6 +12,7 @@ import {
 } from "@meshsdk/core";
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
+import { isPendingId, type PendingCosign } from "./agent.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
 // wallets, and the deployment record on disk. A frontend imports the package
@@ -23,9 +24,6 @@ export type Network = keyof typeof NETWORK_IDS;
 // Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
 const demeterUrl = (network: Network, apiKey: string) =>
   `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
-const koiosUrl = (network: Network) =>
-  network === "mainnet" ? "https://api.koios.rest/api/v1" : `https://${network}.koios.rest/api/v1`;
 
 // How this project reaches the chain, from the shared ../.env (the connection
 // seam) and the git-ignored .env.local. The first that is set wins:
@@ -79,9 +77,10 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     case "blockfrost-key":
       return new BlockfrostProvider(config.projectId);
     case "koios":
-      return config.token
-        ? new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token)
-        : new KoiosProvider(koiosUrl(config.network));
+      // Pass the network name: given a base URL, Mesh's KoiosProvider assumes
+      // mainnet and finds no UTxOs at test addresses. Without a token it sends
+      // no Authorization header, which the public API accepts.
+      return new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token as string);
   }
 }
 
@@ -164,12 +163,21 @@ export function secret(name: string): string {
 
 // ------------------------------------------------------------ deployment
 
-export function deploymentPath(network: string): string {
-  return `../deployments/${network}.json`;
+/**
+ * The name a deployment record is kept under: the public network's name, or
+ * "devnet" for a local Yaci chain, so a devnet run never writes over the
+ * record of the public network the .env names.
+ */
+export function deploymentName(env: NodeEnv): string {
+  return env.provider.kind === "yaci" ? "devnet" : env.network;
 }
 
-export function loadDeployment(network: string): DeploymentRecord | null {
-  const path = deploymentPath(network);
+export function deploymentPath(name: string): string {
+  return `../deployments/${name}.json`;
+}
+
+export function loadDeployment(name: string): DeploymentRecord | null {
+  const path = deploymentPath(name);
   return existsSync(path) ? parseDeployment(readFileSync(path, "utf-8")) : null;
 }
 
@@ -177,6 +185,25 @@ export function saveDeployment(d: DeploymentRecord): void {
   const path = deploymentPath(d.network);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, serializeDeployment(d));
+}
+
+/** Refills waiting for a co-sign, one git-ignored folder per deployment. */
+export function pendingDir(d: DeploymentRecord): string {
+  return `pending/${d.network}`;
+}
+
+/** The queue file of one pending refill; refuses anything but a transaction hash. */
+export function pendingPath(d: DeploymentRecord, id: string): string {
+  if (!isPendingId(id)) throw new Error(`${id} is not a pending co-sign id (a transaction hash)`);
+  return `${pendingDir(d)}/${id}.json`;
+}
+
+/** The `onCosign` handler that queues a refill for the owner. */
+export function queueWriter(d: DeploymentRecord): (p: PendingCosign) => Promise<void> {
+  return async (p) => {
+    mkdirSync(pendingDir(d), { recursive: true });
+    writeFileSync(pendingPath(d, p.id), `${JSON.stringify(p, null, 2)}\n`);
+  };
 }
 
 /** Agent keys stay in this git-ignored file, one mnemonic per vault name. */

@@ -1,4 +1,4 @@
-import type { FeeConfig, SettingsDeployment, VaultContext, VaultDeployment } from "./vault.js";
+import type { SettingsDeployment, VaultContext, VaultDeployment } from "./vault.js";
 
 // The record of one network's deployment: the protocol fee Settings instance,
 // one owner's fleet Settings instance, the vaults and the transactions that
@@ -9,14 +9,20 @@ import type { FeeConfig, SettingsDeployment, VaultContext, VaultDeployment } fro
 export type DeploymentRecord = {
   network: string;
   protocol: SettingsDeployment & { treasury: string };
-  fleet: SettingsDeployment;
+  /** Absent until the owner runs fleet-init. */
+  fleet?: SettingsDeployment;
   vaults: VaultDeployment[];
   /** Transaction hashes by what they did, in the order they were made. */
   txs: { label: string; txHash: string; at: string }[];
 };
 
 export function contextOf(d: DeploymentRecord): VaultContext {
-  return { fleet: d.fleet, protocol: d.protocol };
+  return { fleet: fleetOf(d), protocol: d.protocol };
+}
+
+export function fleetOf(d: DeploymentRecord): SettingsDeployment {
+  if (!d.fleet) throw new Error("No fleet Settings yet: run fleet-init first");
+  return d.fleet;
 }
 
 const BIGINT_FIELDS = new Set(["maxSpend", "cosignAbove", "maxTxFee", "floor"]);
@@ -28,8 +34,4 @@ export function serializeDeployment(d: DeploymentRecord): string {
 
 export function parseDeployment(json: string): DeploymentRecord {
   return JSON.parse(json, (k, v) => (BIGINT_FIELDS.has(k) && typeof v === "string" ? BigInt(v) : v));
-}
-
-export function feeOf(d: DeploymentRecord, current: Omit<FeeConfig, "treasury">): FeeConfig {
-  return { treasury: d.protocol.treasury, ...current };
 }

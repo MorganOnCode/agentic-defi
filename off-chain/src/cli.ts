@@ -2,17 +2,21 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 
 import type { BuiltTx, MeshWallet, NetworkInput } from "@meshsdk/core";
 
-import { AgentClient, cosignAndSubmit, type PendingCosign } from "./agent.js";
+import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { contextOf, type DeploymentRecord } from "./deployment.js";
+import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
   type ChainProvider,
   createProvider,
+  deploymentName,
   describeProvider,
   loadAgentKeys,
   loadDeployment,
   loadEnv,
   newMnemonic,
+  pendingDir,
+  pendingPath,
+  queueWriter,
   type NodeEnv,
   resolveNetwork,
   saveAgentKeys,
@@ -24,6 +28,7 @@ import {
 import {
   ADA_BUDGET,
   chainTime,
+  budgetLeft,
   type ChainInput,
   feeConfigToData,
   Fleet,
@@ -33,6 +38,7 @@ import {
   planVault,
   ProtocolFee,
   Vault,
+  type VaultDeployment,
 } from "./vault.js";
 
 // The operator's command line for the agent vault (devex-hackathon). Run it
@@ -46,7 +52,6 @@ import {
 const ADA = 1_000_000n;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const PENDING_DIR = "pending";
 
 type Ctx = {
   env: NodeEnv;
@@ -65,9 +70,20 @@ async function context(): Promise<Ctx> {
 const ada = (lovelace: bigint) => `${(Number(lovelace) / 1e6).toFixed(6).replace(/\.?0+$/, "")} ADA`;
 const toLovelace = (adaText: string) => BigInt(Math.round(Number(adaText) * 1e6));
 
+/** An amount of a vault's budget asset as people write it: ADA, or token units. */
+function toBudget(v: VaultDeployment, text: string): bigint {
+  return v.budget.policyId === "" ? toLovelace(text) : BigInt(text);
+}
+
+/** A quantity of a vault's budget asset for people: ADA, or token units with the asset name. */
+function showBudget(v: VaultDeployment, quantity: bigint): string {
+  return v.budget.policyId === "" ? ada(quantity) : `${quantity} ${Buffer.from(v.budget.assetName, "hex").toString("utf-8") || v.budget.policyId.slice(0, 8)}`;
+}
+
 function record(c: Ctx): DeploymentRecord {
-  const d = loadDeployment(c.env.network);
-  if (!d) throw new Error(`No deployment for ${c.env.network} yet: run protocol-init and fleet-init first`);
+  const name = deploymentName(c.env);
+  const d = loadDeployment(name);
+  if (!d) throw new Error(`No deployment for ${name} yet: run protocol-init and fleet-init first`);
   return d;
 }
 
@@ -142,6 +158,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
 
   /** protocol-init <rateBps> <floorLovelace> [applyDelayMs] [treasury] */
   async "protocol-init"(c, [rate = "50", floor = "1000000", delay = String(DAY), treasuryArg]) {
+    const name = deploymentName(c.env);
+    if (loadDeployment(name)) {
+      // Every vault is bound to this fee instance and fleet; replacing them
+      // would leave the record unable to find its vaults.
+      throw new Error(`deployments/${name}.json already exists; move it away to start a new deployment`);
+    }
     const w = await protocolWallet(c);
     const treasury = treasuryArg ?? (await w.getChangeAddress());
     const fee = { treasury, rateBps: Number(rate), floor: BigInt(floor) };
@@ -151,21 +173,14 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       current: feeConfigToData(fee),
       applyDelay: Number(delay),
     });
-    const existing = loadDeployment(c.env.network);
-    const d: DeploymentRecord = existing ?? {
-      network: c.env.network,
-      protocol: { ...deployment, treasury },
-      fleet: deployment,
-      vaults: [],
-      txs: [],
-    };
-    d.protocol = { ...deployment, treasury };
+    const d: DeploymentRecord = { network: name, protocol: { ...deployment, treasury }, vaults: [], txs: [] };
     logTx(d, "protocol fee Settings launched", await send(c, built));
     console.log(`Fee: ${fee.rateBps} bps, floor ${ada(fee.floor)}, to ${treasury}; changes wait ${Number(delay) / HOUR} h`);
   },
 
   async "fleet-init"(c) {
     const d = record(c);
+    if (d.fleet) throw new Error("This deployment already has a fleet; its vaults read it");
     const w = await ownerWallet(c);
     const { built, deployment } = await launchSettingsInstance({
       ...c.input,
@@ -193,9 +208,24 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const now = await chainTime(c.provider);
     const owner = await ownerWallet(c);
 
+    const agentKey = deserializeAddress(float).pubKeyHash;
+
+    // The agent joins the fleet before its vault can spend. Joining sets the
+    // fleet running, so it is refused while the fleet is frozen or a change
+    // (a freeze among them) is pending: only unfreeze resumes the agents.
+    const fleet = new Fleet({ ...c.input, wallet: owner }, fleetOf(d));
+    const current = await fleet.read();
+    if (current.frozen) throw new Error("The fleet is frozen: unfreeze it before adding an agent");
+    if (current.pending) throw new Error("A fleet change is pending: apply it before adding an agent");
+    if (!current.members.includes(agentKey)) {
+      const members = [...current.members, agentKey];
+      await proposeAndApply(c, d, `fleet adds agent ${name}`, () => fleet.proposeMembers(members), () => fleet.applyPending());
+    }
+
+    // The seed is chosen now: the fleet transactions above spent the owner's UTxOs.
     const plan = await planVault({ ...c.input, ownerWallet: owner }, {
       name,
-      agent: deserializeAddress(float).pubKeyHash,
+      agent: agentKey,
       float,
       expiresAt: now + Number(expiryD) * DAY,
       budget: ADA_BUDGET,
@@ -206,11 +236,6 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       treasury: d.protocol.treasury,
       maxTxFee: 3n * ADA,
     });
-
-    // The agent joins the fleet before its vault can spend.
-    const fleet = new Fleet({ ...c.input, wallet: owner }, d.fleet);
-    const members = [...(await fleet.read()).members, plan.agent];
-    await proposeAndApply(c, d, `fleet adds agent ${name}`, () => fleet.proposeMembers(members), () => fleet.applyPending());
 
     const vault = new Vault(c.input, plan, contextOf(d));
     const built = await vault.create(owner, [{ unit: "lovelace", quantity: toLovelace(deposit).toString() }], 5n * ADA);
@@ -227,12 +252,13 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async status(c) {
     console.log(`Network: ${c.env.network} via ${describeProvider(c.env.provider)}`);
     console.log(`Blueprint bundled: ${hasBundledBlueprint()}`);
-    const d = loadDeployment(c.env.network);
+    const d = loadDeployment(deploymentName(c.env));
     if (!d) return console.log("No deployment yet.");
     const protocol = new ProtocolFee(c.input, d.protocol);
     const fee = await protocol.read();
     console.log(`Protocol fee: ${fee.current.rateBps} bps, floor ${ada(fee.current.floor)}, treasury ${fee.current.treasury}`);
     if (fee.pending) console.log(`  pending: ${fee.pending.value.rateBps} bps from ${new Date(fee.pending.applyAfter).toISOString()}`);
+    if (!d.fleet) return console.log("Fleet: not created yet (fleet-init)");
     const fleet = await new Fleet(c.input, d.fleet).read();
     console.log(`Fleet: ${fleet.members.length} agents, ${fleet.frozen ? "FROZEN" : "running"}`);
     const now = await chainTime(c.provider);
@@ -243,12 +269,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
         console.log(`  ${v.name}: closed`);
         continue;
       }
-      const floatUtxos = await c.provider.fetchAddressUTxOs(v.float);
-      const float = floatUtxos.flatMap((u) => u.output.amount).filter((a) => a.unit === "lovelace").reduce((x, a) => x + BigInt(a.quantity), 0n);
-      const left = v.maxSpend - (s.state.period > now ? s.state.accSpend : 0n);
+      const float = await floatHoldings(vault);
+      const show = (q: bigint) => showBudget(v, q);
       console.log(
-        `  ${v.name}: vault ${ada(s.balance)}, budget left ${ada(left)} of ${ada(v.maxSpend)} per ${v.interval / HOUR} h, ` +
-          `float ${ada(float)}, loss limit ${ada(lossLimit(v, s.state, now, float))}, key expires ${new Date(v.expiresAt).toISOString()}`,
+        `  ${v.name}: vault ${show(s.balance)}, budget left ${show(budgetLeft(v, s.state, now))} of ${show(v.maxSpend)} per ${v.interval / HOUR} h, ` +
+          `float ${show(float.budget)}${v.budget.policyId === "" ? "" : ` and ${ada(float.lovelace)}`}, ` +
+          `loss limit ${show(lossLimit(v, s.state, now, float.budget))}, key expires ${new Date(v.expiresAt).toISOString()}`,
       );
     }
   },
@@ -257,45 +283,52 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async refill(c, [name, amount]) {
     const d = record(c);
     const vault = vaultOf(c, d, name!);
-    const client = new AgentClient(vault, await agentWallet(c, name!), {
-      onCosign: async (p) => {
-        mkdirSync(PENDING_DIR, { recursive: true });
-        writeFileSync(`${PENDING_DIR}/${p.id}.json`, `${JSON.stringify(p, null, 2)}\n`);
-      },
-    });
-    const r = await client.requestRefill(toLovelace(amount!));
+    const client = new AgentClient(vault, await agentWallet(c, name!), { onCosign: queueWriter(d) });
+    const r = await client.requestRefill(toBudget(vault.deployment, amount!));
     if (r.status === "needs-cosign") {
       console.log(`Above the co-sign amount: waiting for the owner (just cosign ${r.pending.id})`);
       return;
     }
     await waitForTx(c.provider, r.txHash);
-    logTx(d, `agent ${name} refill ${amount} ADA`, r.txHash);
+    logTx(d, `agent ${name} refill ${showBudget(vault.deployment, r.amount)}`, r.txHash);
   },
 
-  /** pay <name> <to> <ada>: pay a seller from the agent's float. */
+  /** pay <name> <to> <amount>: pay a seller from the agent's float (refilling it first if short). */
   async pay(c, [name, to, amount]) {
     const d = record(c);
-    const client = new AgentClient(vaultOf(c, d, name!), await agentWallet(c, name!));
-    const r = await client.pay(to!, toLovelace(amount!), (h) => waitForTx(c.provider, h));
+    const vault = vaultOf(c, d, name!);
+    const client = new AgentClient(vault, await agentWallet(c, name!), { onCosign: queueWriter(d) });
+    const r = await client.pay(to!, toBudget(vault.deployment, amount!), (h) => waitForTx(c.provider, h));
+    if (r.status === "needs-cosign") {
+      console.log(`The float is short and its refill needs the owner: just cosign ${r.pending.id}, then pay again`);
+      return;
+    }
     if (r.refill?.status === "submitted") logTx(d, `agent ${name} refill (automatic)`, r.refill.txHash);
     await waitForTx(c.provider, r.txHash);
-    logTx(d, `agent ${name} paid ${amount} ADA from the float`, r.txHash);
+    logTx(d, `agent ${name} paid ${showBudget(vault.deployment, toBudget(vault.deployment, amount!))} from the float`, r.txHash);
   },
 
-  async pending() {
-    if (!existsSync(PENDING_DIR)) return console.log("No refills waiting for a co-sign.");
-    for (const f of readdirSync(PENDING_DIR)) {
-      const p = JSON.parse(readFileSync(`${PENDING_DIR}/${f}`, "utf-8")) as PendingCosign;
-      console.log(`  ${p.id}: ${p.vault} refill ${ada(BigInt(p.amount))}, valid until ${new Date(p.validUntil).toISOString()}`);
+  async pending(c) {
+    const d = record(c);
+    const dir = pendingDir(d);
+    const files = existsSync(dir) ? readdirSync(dir).filter((f) => isPendingId(f.replace(/\.json$/, ""))) : [];
+    if (files.length === 0) return console.log("No refills waiting for a co-sign.");
+    const now = await chainTime(c.provider);
+    for (const f of files) {
+      const p = JSON.parse(readFileSync(`${dir}/${f}`, "utf-8")) as PendingCosign;
+      const v = d.vaults.find((x) => x.name === p.vault);
+      const amount = v ? showBudget(v, BigInt(p.amount)) : `${p.amount} ${p.unit}`;
+      const state = now >= p.validUntil ? "EXPIRED (the agent must ask again)" : `valid until ${new Date(p.validUntil).toISOString()}`;
+      console.log(`  ${p.id}: ${p.vault} refill ${amount} plus fee ${p.fee}, ${state}`);
     }
   },
 
   /** cosign <id>: the owner signs a waiting refill and submits it. */
   async cosign(c, [id]) {
     const d = record(c);
-    const path = `${PENDING_DIR}/${id}.json`;
+    const path = pendingPath(d, id ?? "");
     const p = JSON.parse(readFileSync(path, "utf-8")) as PendingCosign;
-    const hash = await cosignAndSubmit(await ownerWallet(c), p);
+    const hash = await cosignAndSubmit(await ownerWallet(c), vaultOf(c, d, p.vault), p);
     await waitForTx(c.provider, hash);
     rmSync(path);
     logTx(d, `owner co-signed refill ${p.id}`, hash);
@@ -304,14 +337,14 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async freeze(c) {
     const d = record(c);
     const start = Date.now();
-    const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, d.fleet);
+    const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, fleetOf(d));
     await proposeAndApply(c, d, "fleet frozen", () => fleet.proposeFreeze(), () => fleet.applyPending());
     console.log(`Frozen: every agent spend now fails (${((Date.now() - start) / 1000).toFixed(0)} s from the command).`);
   },
 
   async unfreeze(c) {
     const d = record(c);
-    const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, d.fleet);
+    const fleet = new Fleet({ ...c.input, wallet: await ownerWallet(c) }, fleetOf(d));
     await proposeAndApply(c, d, "fleet unfrozen", () => fleet.proposeUnfreeze(), () => fleet.applyPending());
   },
 
@@ -337,18 +370,28 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   },
 
   /**
-   * try <name> <ada> [expired]: build a refill without submitting and show
-   * whether the on-chain rule accepts it (the demo of refusals).
+   * try <name> <amount> [expired]: build a refill without submitting and show
+   * whether the on-chain rules accept it (the demo of refusals). Only a script
+   * failing in evaluation counts as a refusal; any other error means the rules
+   * were never run, and says so.
    */
   async try(c, [name, amount, flag]) {
     const d = record(c);
     const vault = vaultOf(c, d, name!);
     const now = await chainTime(c.provider);
+    const opts = flag === "expired" ? { validUntil: vault.deployment.expiresAt + HOUR } : {};
     try {
-      const built = await vault.spend(await agentWallet(c, name!), toLovelace(amount!), flag === "expired" ? { validUntil: vault.deployment.expiresAt + HOUR } : {});
-      console.log(`Accepted by every script (not submitted). Fee ${ada(built.fee)}.`);
+      const built = await vault.spend(await agentWallet(c, name!), toBudget(vault.deployment, amount!), opts);
+      console.log(`Accepted by every script (not submitted). Network fee ${ada(built.fee)}.`);
     } catch (err) {
-      console.log(`Refused at ${new Date(now).toISOString()}: ${(err as Error).message.split("\n").slice(0, 6).join("\n  ")}`);
+      const e = err as Error & { code?: string; cause?: unknown };
+      const detail = [e.message, e.cause instanceof Error ? e.cause.message : String(e.cause ?? "")].join("\n");
+      if (e.code === "EVALUATION_FAILED" && /script|validator|trace|fail/i.test(String(e.cause ?? ""))) {
+        console.log(`Refused by the on-chain rules at ${new Date(now).toISOString()}:\n  ${detail.split("\n").slice(0, 8).join("\n  ")}`);
+      } else {
+        console.log(`Not checked: the transaction could not be built or evaluated (${e.code ?? "error"}), so no rule ran:\n  ${detail.split("\n").slice(0, 4).join("\n  ")}`);
+        process.exitCode = 2;
+      }
     }
   },
 };

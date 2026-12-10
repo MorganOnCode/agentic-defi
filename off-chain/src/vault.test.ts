@@ -91,6 +91,14 @@ describe("loss limit (spec: threat model)", () => {
     expect(lossLimit(vault, state, t0 + 1000, 10n * ADA)).toBe(330n * ADA);
   });
 
+  it("counts every period the key touches when it is issued mid-period", () => {
+    // Issued at noon: the 7-day key ends at noon on day 8, so it touches 8
+    // daily periods: 10 ADA float + 8 x 50 ADA (spec: threat model).
+    const noon = t0 + DAY / 2;
+    const midPeriod = { ...vault, expiresAt: noon + 7 * DAY };
+    expect(lossLimit(midPeriod, { period: 0, accSpend: 0n }, noon, 10n * ADA)).toBe(410n * ADA);
+  });
+
   it("is only the float once the key has expired", () => {
     expect(lossLimit(vault, { period: 0, accSpend: 0n }, vault.expiresAt, 10n * ADA)).toBe(10n * ADA);
   });

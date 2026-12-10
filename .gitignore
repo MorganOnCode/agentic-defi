@@ -15,6 +15,7 @@ node_modules/
 off-chain/.env
 # Agent keys made by vault-create, and refills waiting for a co-sign.
 off-chain/.agent-keys.json
+off-chain/.seller-spent
 off-chain/pending/
 # Devnet logs
 .yaci-devnet.log

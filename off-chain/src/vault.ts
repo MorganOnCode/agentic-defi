@@ -12,6 +12,7 @@ import {
   type IFetcher,
   mConStr0,
   type NetworkInput,
+  minCoin,
   networkConfig,
   output,
   type PartEntry,
@@ -431,8 +432,9 @@ export function budgetLeft(v: VaultDeployment, state: BudgetState, now: number):
 }
 
 /**
- * The most a hijacked agent key can take from now on: the float plus the
- * budget of every period that is still open before the key expires.
+ * The most of the budget asset a hijacked agent key can take from now on:
+ * `float` (the float's holdings of the budget asset) plus the budget of every
+ * period the key can still spend in, the current one's remainder included.
  */
 export function lossLimit(v: VaultDeployment, state: BudgetState, now: number, float: bigint): bigint {
   if (now >= v.expiresAt) return float;
@@ -443,9 +445,6 @@ export function lossLimit(v: VaultDeployment, state: BudgetState, now: number, f
     : Math.ceil((v.expiresAt - firstEnd) / v.interval);
   return float + thisPeriod + BigInt(laterPeriods) * v.maxSpend;
 }
-
-/** Lovelace a tagged fee output needs to meet the ledger minimum, with margin. */
-export const MIN_FEE_OUTPUT_LOVELACE = 1_300_000n;
 
 function maxBig(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
@@ -501,7 +500,12 @@ export async function findNftUtxo(
   unit: string,
 ): Promise<UTxO | undefined> {
   const utxos = await fetcher.fetchAddressUTxOs(address);
-  return utxos.find((u) => u.output.amount.some((a) => a.unit === unit && a.quantity === "1"));
+  const found = utxos.find((u) => u.output.amount.some((a) => a.unit === unit && a.quantity === "1"));
+  // Every NFT output here holds an inline datum, so its hash adds nothing,
+  // and the Yaci indexer can report one that is not the hash of the datum
+  // bytes it returns, which Mesh then refuses to spend.
+  if (found?.output.plutusData !== undefined) return { ...found, output: { ...found.output, dataHash: undefined } };
+  return found;
 }
 
 function keyHashOf(address: string): string {
@@ -528,6 +532,11 @@ export type ChainInput = {
    * outlast block production plus submission; a freeze applies only after it.
    */
   proposeTtlMs?: number;
+  /**
+   * How long an agent spend stays valid (default SPEND_TTL_MS). A young chain,
+   * such as a fresh devnet, refuses validity past its time horizon.
+   */
+  spendTtlMs?: number;
 };
 
 function newBuilder(input: ChainInput): TxBuilder {
@@ -539,6 +548,20 @@ function newBuilder(input: ChainInput): TxBuilder {
 }
 
 /** Options of one agent spend; the overrides exist to build attacks in tests. */
+/** What one agent spend of `amount` sends to the treasury and takes from the vault. */
+export type SpendQuote = {
+  /** The tagged treasury output's value: the fee, at least the ledger minimum. */
+  feeOut: Asset[];
+  /** Budget units of the fee that come out of the vault and count against the budget. */
+  feeFromVault: bigint;
+  /** Budget units leaving the vault: the amount plus `feeFromVault`. */
+  outflow: bigint;
+  /** Lovelace the agent's float adds to the fee output (token vaults; 0 for ADA vaults). */
+  floatLovelace: bigint;
+  /** Whether the owner must co-sign (the outflow is above `cosignAbove`). */
+  needsCosign: boolean;
+};
+
 export type SpendOptions = {
   /** Recipient; the agent's float by default. Must be allow-listed. */
   to?: string;
@@ -559,6 +582,8 @@ function networkIdOf(network: NetworkInput): 0 | 1 {
  * protocol launches one for its `FeeConfig`; each owner launches one for its
  * fleet's `WalletConfig`.
  */
+const SETTINGS_MIN_LOVELACE = 3_000_000n;
+
 export async function launchSettingsInstance(
   input: ChainInput & { wallet: TxWallet; current: Data; applyDelay: number },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
@@ -578,6 +603,10 @@ export async function launchSettingsInstance(
     datum: { current: input.current, next: null, nextApply: null },
     applyAuth: { kind: "key", hash: deployment.authKeyHash },
     networkId: networkIdOf(input.network),
+    // The library's 1.5 ADA default is below the ledger minimum for a fee
+    // config (it holds the treasury address), and a pending proposal doubles
+    // the datum; 3 ADA covers both and comes back when the instance closes.
+    minUtxoLovelace: SETTINGS_MIN_LOVELACE,
   });
   const built = await builder.build(parts, { payer: input.wallet });
   return { built, deployment };
@@ -910,44 +939,94 @@ export class Vault {
    * `cosignAbove` the owner must sign too (see `built.missing`).
    */
   async spend(agentWallet: TxWallet, amount: bigint, opts: SpendOptions = {}): Promise<BuiltTx> {
-    return this.builder().build(await this.spendParts(amount, opts), { payer: agentWallet });
+    return (await this.prepareSpend(agentWallet, amount, opts)).built;
+  }
+
+  /** `spend`, with the quote and validity the transaction was built from. */
+  async prepareSpend(
+    agentWallet: TxWallet,
+    amount: bigint,
+    opts: SpendOptions = {},
+  ): Promise<{ built: BuiltTx; quote: SpendQuote; validUntil: number }> {
+    const plan = await this.spendPlan(amount, opts);
+    const built = await this.builder().build(plan.parts, { payer: agentWallet });
+    return { built, quote: plan.quote, validUntil: plan.validUntil };
+  }
+
+  /**
+   * Price an agent spend of `amount`: the protocol fee, the fee output's ledger
+   * minimum (computed for the real output: treasury address, tag and assets),
+   * and what leaves the vault. One quote feeds the build, the co-sign decision
+   * and the CLI and console, so they agree.
+   */
+  async quote(amount: bigint, override: SpendOptions["feeOverride"] = {}): Promise<SpendQuote> {
+    const fee = decodeFeeConfig((await this.protocol.fetch()).datum.current, this.networkId);
+    // NaN asks every Mesh provider for the current epoch.
+    const params = await this.input.provider.fetchProtocolParameters(Number.NaN);
+    const budget = this.deployment.budget;
+    const unit = unitOf(budget);
+    const owed = feeOwed(amount, fee, budget);
+    const feeToken = override.token ?? owed.token;
+    const tokenPart: Asset[] = budget.policyId !== "" && feeToken > 0n ? [{ unit, quantity: feeToken.toString() }] : [];
+    const minAda = (lovelace: bigint) =>
+      minCoin(
+        output({
+          address: override.address ?? fee.treasury,
+          value: [{ unit: "lovelace", quantity: lovelace.toString() }, ...tokenPart],
+          datum: { type: "inline", data: override.tag ?? this.walletHash },
+        }),
+        { coinsPerUtxoSize: params.coinsPerUtxoSize },
+      );
+    let feeLovelace = override.lovelace ?? owed.lovelace;
+    if (override.lovelace === undefined) {
+      // The minimum depends on the lovelace field's own size; one more pass settles it.
+      feeLovelace = maxBig(feeLovelace, minAda(feeLovelace));
+      feeLovelace = maxBig(feeLovelace, minAda(feeLovelace));
+    }
+    const feeOut: Asset[] = [{ unit: "lovelace", quantity: feeLovelace.toString() }, ...tokenPart];
+    // A token vault keeps its ADA: the fee's ADA comes from the agent's float.
+    const feeFromVault = budget.policyId === "" ? feeLovelace : feeToken > 0n ? feeToken : 0n;
+    const outflow = amount + feeFromVault;
+    return {
+      feeOut,
+      feeFromVault,
+      outflow,
+      floatLovelace: budget.policyId === "" ? 0n : feeLovelace,
+      needsCosign: outflow > this.deployment.cosignAbove,
+    };
   }
 
   /** The parts of one agent spend, to build alone or with another vault's. */
   async spendParts(amount: bigint, opts: SpendOptions = {}): Promise<PartEntry[]> {
+    return (await this.spendPlan(amount, opts)).parts;
+  }
+
+  /** The parts of one agent spend with its quote and the end of its validity. */
+  async spendPlan(
+    amount: bigint,
+    opts: SpendOptions = {},
+  ): Promise<{ parts: PartEntry[]; quote: SpendQuote; validUntil: number }> {
     const v = await this.mustRead();
     const now = opts.now ?? (await chainTime(this.input.provider));
     const fees = await this.protocol.fetch();
     const fee = decodeFeeConfig(fees.datum.current, this.networkId);
-    const budget = this.deployment.budget;
-    const unit = unitOf(budget);
-
-    const owed = feeOwed(amount, fee, budget);
+    const unit = unitOf(this.deployment.budget);
     const override = opts.feeOverride ?? {};
-    // The ledger's minimum for the tagged fee output can exceed the fee owed.
-    const feeLovelace = override.lovelace ?? maxBig(owed.lovelace, MIN_FEE_OUTPUT_LOVELACE);
-    const feeToken = override.token ?? owed.token;
-    const feeOut: Asset[] = [
-      { unit: "lovelace", quantity: feeLovelace.toString() },
-      ...(budget.policyId !== "" && feeToken > 0n ? [{ unit, quantity: feeToken.toString() }] : []),
-    ];
+    const quote = await this.quote(amount, override);
 
     const payout: Asset[] = [{ unit, quantity: amount.toString() }];
-    // A token vault keeps its ADA: the fee's ADA and the outputs' minimum ADA
-    // come from the agent's float, which pays for the transaction.
-    const fromVault = budget.policyId === "" ? feeOut : feeOut.filter((a) => a.unit !== "lovelace");
+    const fromVault: Asset[] = this.deployment.budget.policyId === ""
+      ? quote.feeOut
+      : quote.feeOut.filter((a) => a.unit !== "lovelace");
     const leaving = mergeAssets(payout, fromVault);
-    const outflow = quantityOf(leaving, unit);
     const period = periodEnd(now, this.deployment.interval);
     const spentBefore = v.state.period === period ? v.state.accSpend : 0n;
-    const next = opts.nextOverride ?? { period, accSpend: spentBefore + outflow };
-    const signers = opts.signers ?? [
-      this.deployment.agent,
-      ...(outflow > this.deployment.cosignAbove ? [this.deployment.owner] : []),
-    ];
+    const next = opts.nextOverride ?? { period, accSpend: spentBefore + quote.outflow };
+    const signers = opts.signers ?? [this.deployment.agent, ...(quote.needsCosign ? [this.deployment.owner] : [])];
 
     const s = this.scripts;
-    const validUntil = opts.validUntil ?? Math.min(now + SPEND_TTL_MS, period, this.deployment.expiresAt);
+    const validUntil = opts.validUntil ??
+      Math.min(now + (this.input.spendTtlMs ?? SPEND_TTL_MS), period, this.deployment.expiresAt);
     const parts: PartEntry[] = [
       ...walletSpendParts({
         script: this.walletScript,
@@ -965,11 +1044,15 @@ export class Vault {
       referenceInput({ utxo: fees.utxo }),
       output({
         address: override.address ?? fee.treasury,
-        value: feeOut,
+        value: quote.feeOut,
         datum: { type: "inline", data: override.tag ?? this.walletHash },
       }),
     ];
-    return this.deployment.refs ? withReferenceScripts(parts, this.deployment.refs) : parts;
+    return {
+      parts: this.deployment.refs ? withReferenceScripts(parts, this.deployment.refs) : parts,
+      quote,
+      validUntil,
+    };
   }
 
   /** Close the vault: burn its NFT, unregister its scripts, owner takes all. */

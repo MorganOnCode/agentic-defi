@@ -19,6 +19,11 @@
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
+# The CLI and demos import the blueprint module bundle-blueprint writes from
+# ../blueprint/plutus.json (an empty stand-in when it is absent).
+_ready: _install
+    @npm run --silent bundle-blueprint
+
 # Build the importable library into dist/ (JS + type declarations).
 build: _install
     @npm run --silent build
@@ -30,71 +35,71 @@ test: _install
 dev: _install
     npm run start
 
-status: _install
+status: _ready
     npx tsx src/cli.ts status
 
 # Owner, protocol and agent addresses with their balances (fund them first).
-wallets: _install
+wallets: _ready
     npx tsx src/cli.ts wallets
 
 # The protocol launches its fee Settings: rate in basis points, floor in
 # lovelace, and the delay a fee change must wait (ms). Treasury defaults to the
 # protocol wallet's address.
-protocol-init rate="50" floor="1000000" delay="86400000" treasury="": _install
+protocol-init rate="50" floor="1000000" delay="86400000" treasury="": _ready
     npx tsx src/cli.ts protocol-init {{rate}} {{floor}} {{delay}} {{treasury}}
 
 # The owner launches the fleet Settings every vault reads its agents from.
-fleet-init: _install
+fleet-init: _ready
     npx tsx src/cli.ts fleet-init
 
 # Create a vault for a new agent: budget per period (ADA), period (hours),
 # co-sign above (ADA), key lifetime (days), deposit (ADA), allowed sellers.
-vault-create name budget period cosign expiry deposit *sellers: _install
+vault-create name budget period cosign expiry deposit *sellers: _ready
     npx tsx src/cli.ts vault-create {{name}} {{budget}} {{period}} {{cosign}} {{expiry}} {{deposit}} {{sellers}}
 
 # The agent refills its float (queues a co-sign above the vault's limit).
-refill name ada: _install
+refill name ada: _ready
     npx tsx src/cli.ts refill {{name}} {{ada}}
 
 # The agent pays from its float, refilling it first when short.
-pay name to ada: _install
+pay name to ada: _ready
     npx tsx src/cli.ts pay {{name}} {{to}} {{ada}}
 
 # Refills waiting for the owner's co-sign, and co-signing one.
-pending: _install
+pending: _ready
     npx tsx src/cli.ts pending
 
-cosign id: _install
+cosign id: _ready
     npx tsx src/cli.ts cosign {{id}}
 
 # Stop or restart every agent of the fleet.
-freeze: _install
+freeze: _ready
     npx tsx src/cli.ts freeze
 
-unfreeze: _install
+unfreeze: _ready
     npx tsx src/cli.ts unfreeze
 
 # The owner closes a vault and takes all of it back.
-close name: _install
+close name: _ready
     npx tsx src/cli.ts close {{name}}
 
 # The protocol proposes a fee change, then applies it after the delay.
-fee-propose rate floor: _install
+fee-propose rate floor: _ready
     npx tsx src/cli.ts fee-propose {{rate}} {{floor}}
 
-fee-apply: _install
+fee-apply: _ready
     npx tsx src/cli.ts fee-apply
 
 # Build a refill without submitting it and show whether the rules accept it
 # ("expired" asks for a validity range past the key's expiry).
-try name ada flag="": _install
+try name ada flag="": _ready
     npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
 
 # The demo seller (HTTP 402) and the demo agent that buys from it.
-demo-seller: _install
+demo-seller: _ready
     npx tsx src/demo/seller.ts
 
-demo-agent name calls="3" url="http://localhost:4402/quote": _install
+demo-agent name calls="3" url="http://localhost:4402/quote": _ready
     npx tsx src/demo/agent.ts {{name}} {{calls}} {{url}}
 
 clean:

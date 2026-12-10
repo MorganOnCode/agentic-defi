@@ -2,9 +2,11 @@ import { AgentClient } from "../agent.js";
 import { contextOf } from "../deployment.js";
 import {
   createProvider,
+  deploymentName,
   loadAgentKeys,
   loadDeployment,
   loadEnv,
+  queueWriter,
   resolveNetwork,
   waitForTx,
   walletFromMnemonic,
@@ -23,15 +25,16 @@ if (!name) throw new Error("usage: demo-agent <vault-name> [calls] [seller-url]"
 const env = loadEnv();
 const provider = createProvider(env.provider);
 const network = await resolveNetwork(env, provider);
-const d = loadDeployment(env.network);
+const d = loadDeployment(deploymentName(env));
 const deployment = d?.vaults.find((v) => v.name === name);
-if (!d || !deployment) throw new Error(`No vault ${name} in deployments/${env.network}.json`);
+if (!d || !deployment) throw new Error(`No vault ${name} in deployments/${deploymentName(env)}.json`);
 const mnemonic = loadAgentKeys()[name];
 if (!mnemonic) throw new Error(`No key for agent ${name}`);
 
 const wallet = await walletFromMnemonic(provider, env.networkId, mnemonic);
 const client = new AgentClient(new Vault({ provider, network }, deployment, contextOf(d)), wallet, {
   floatTarget: 8_000_000n,
+  onCosign: queueWriter(d),
 });
 
 const show = (l: bigint) => `${(Number(l) / 1e6).toFixed(2)} ADA`;
@@ -46,6 +49,10 @@ for (let i = 1; i <= Number(callsArg); i++) {
   const s = await client.status();
   console.log(`call ${i}: price ${show(BigInt(price))}; float ${show(s.float)}, budget left ${show(s.budgetLeft)}`);
   const payment = await client.pay(payTo, BigInt(price), (h) => waitForTx(provider, h));
+  if (payment.status === "needs-cosign") {
+    console.log(`  the refill needs the owner's co-sign: queued ${payment.pending.id}; stopping`);
+    break;
+  }
   if (payment.refill?.status === "submitted") {
     console.log(`  refilled the float from the vault: ${payment.refill.txHash}`);
   }
