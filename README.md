@@ -156,6 +156,23 @@ checked first: if `.env` changes mid-run, the next command stops instead of
 acting on another chain. The demo agent and seller get no operator key; the
 agent's own key reaches it through its environment, never its arguments.
 
+### Feed a vault on a schedule (vesting drip)
+
+Instead of funding a vault in one go, the treasury can lock ADA in the
+ContractsLibrary's linear vesting with the vault's drip forwarder as
+beneficiary. Anyone may then move what has vested into the vault; the
+forwarder approves only a claim that puts all of it there. ADA vaults only.
+
+```bash
+just drip-init agent-1          # register agent-1's forwarder, once
+just drip-lock agent-1 300 30   # 300 ADA vesting into agent-1 over 30 days
+just drip-crank agent-1         # any wallet moves what has vested (here the protocol's)
+just drip-status agent-1        # each lock: forwarded, claimable now, still locked
+```
+
+The treasury signs once per lock and the vault holds only what has vested. A
+lock cannot be cancelled before its recovery time (a day after its end).
+
 ### Give an AI agent its vault over MCP
 
 `mcp/` is an MCP server that holds only the agent's key and offers three
@@ -188,6 +205,11 @@ protocol's.
   wrong agent key, frozen fleet, missing co-sign, fee underpaid, fee to the
   wrong address, one fee output for two vaults, fee values above the ceiling.
   It also closes a vault while the fee config is broken.
+- `on-chain/validators/drip_forwarder.test.ak` and
+  `off-chain/test/drip.integration.test.ts`: the drip forwarder approves a full
+  release into the vault and refuses a diverted release, a claim without the
+  vault, an output without the vault's NFT, a token release and unregistering;
+  on the devnet a third party cranks, and the node refuses the diversions.
 - `mcp/test/mcp.integration.test.ts`: an MCP client calls the three tools
   against a vault on the devnet: budget, a refill, a payment, a refill that
   waits for the co-sign, and a payment refused past the budget.

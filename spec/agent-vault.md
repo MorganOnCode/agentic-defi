@@ -184,9 +184,11 @@ limits, fee and freeze are unchanged.
 
 What it gives: the treasury signs once per lock, and the vault holds only what
 has vested; the rest stays in the lock. What it does not give: a lock cannot be
-cancelled before its recovery time, so a stolen treasury key cannot stop a
-drip early, and the loss limit of a hijacked agent key is still the float plus
-the budget per period, now fed by the drip.
+cancelled before its recovery time, so the treasury cannot take back the
+unvested part early, not even after a theft. If the vault is closed, no crank
+can find its NFT, and what is left waits in the lock until the locker recovers
+it after the recovery time. The loss limit of a hijacked agent key is still the
+float plus the budget per period.
 
 ## Transactions
 

@@ -106,6 +106,20 @@ fee-apply: _ready
 
 # Build a refill without submitting it and show whether the rules accept it
 # ("expired" asks for a validity range past the key's expiry).
+# The vesting drip: register a vault's forwarder once, lock ADA to vest into
+# it, move what has vested (any wallet may), and list the locks.
+drip-init name: _ready
+    npx tsx src/cli.ts drip-init {{name}}
+
+drip-lock name ada days: _ready
+    npx tsx src/cli.ts drip-lock {{name}} {{ada}} {{days}}
+
+drip-crank name: _ready
+    npx tsx src/cli.ts drip-crank {{name}}
+
+drip-status name: _ready
+    npx tsx src/cli.ts drip-status {{name}}
+
 try name ada flag="": _ready
     npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
 
