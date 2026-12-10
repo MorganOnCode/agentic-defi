@@ -18,7 +18,14 @@ expect() { grep -q -- "$1" "$last" || { echo "✗ expected: $1" | tee -a "$out";
 seller=${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}
 [ -n "$seller" ] || { echo "SELLER_ADDRESS is not set (.env.local)"; exit 1; }
 
+# Test networks only, and a fresh deployment: checked before anything is signed.
 cli wallets
+case "$(head -1 "$last")" in
+  "Network: preprod via local devnet"*) record=../deployments/devnet.json ;;
+  "Network: preprod via"*) record=../deployments/preprod.json ;;
+  *) echo "✗ this demo runs only on preprod or a local devnet: $(head -1 "$last")" | tee -a "$out"; exit 1 ;;
+esac
+[ ! -e "$record" ] || { echo "✗ $record exists: this demo starts a new deployment; move it away first" | tee -a "$out"; exit 1; }
 cli fund-protocol 20
 cli protocol-init 50 1000000 86400000
 cli fleet-init
@@ -30,12 +37,21 @@ cli refill agent-1 10
 cli status
 
 # The research agent buys three calls from the paid API, refilling itself.
-npx tsx src/demo/seller.ts > seller.log 2>&1 &
+# The seller and the agent get no operator key, inherited or read: the seller
+# only its address, the agent only its own key.
+env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="$seller" npx tsx src/demo/seller.ts > seller.log 2>&1 &
 seller_pid=$!
 trap 'kill $seller_pid 2>/dev/null || true; rm -f "$last"' EXIT
-sleep 3
+# Pay only once our seller answers on the port with our address.
+for _ in $(seq 1 30); do
+  payto=$(curl -s http://127.0.0.1:4402/quote | grep -o '"payTo":"[^"]*"' | cut -d'"' -f4 || true)
+  [ -n "$payto" ] && break
+  kill -0 $seller_pid 2>/dev/null || { echo "✗ the demo seller did not start" | tee -a "$out"; exit 1; }
+  sleep 1
+done
+[ "$payto" = "$seller" ] || { echo "✗ the server on port 4402 is not the demo seller for $seller" | tee -a "$out"; exit 1; }
 echo "\$ just demo-agent agent-1 3" | tee -a "$out"
-npx tsx src/demo/agent.ts agent-1 3 http://localhost:4402/quote 2>&1 | tee -a "$out"
+env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="$seller" AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' agent-1)" npx tsx src/demo/agent.ts agent-1 3 http://127.0.0.1:4402/quote 2>&1 | tee -a "$out"
 
 # The rules refusing: over the budget left.
 cli try agent-1 100
@@ -51,7 +67,7 @@ cli cosign "$id"
 # The expired key: wait past agent-2's expiry, then a spend is refused.
 echo "\$ (waiting for agent-2's key to expire)" | tee -a "$out"
 sleep 300
-cli try agent-2 1
+cli try agent-2 1 expired
 expect "Refused by the on-chain rules"
 
 # The owner lowers agent-1's limits; the trail keeps the earlier rows.
