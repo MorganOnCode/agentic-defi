@@ -1,28 +1,42 @@
 // End-to-end test of the agent vault on a real local devnet (Yaci DevKit),
 // covering spec/agent-vault.md: the happy path (create, refill with the
 // protocol fee, pay a seller from the float, pay a seller from the vault, a
-// co-signed large payment, an owner deposit that pays no fee), every attack the
-// spec names (over budget, backdated period, expired key, wrong agent key,
-// frozen fleet, missing co-sign) and every fee attack (underpaid, wrong
-// address, one fee output for two vaults, fee values above the ceiling), and
-// the owner closing a vault while the fee config is broken.
+// co-signed large payment, an owner deposit that pays no fee, a token-budget
+// refill), every attack the spec names (over budget, backdated period, expired
+// key, wrong agent key, frozen fleet, missing co-sign, taking a non-budget
+// asset) and every fee attack (underpaid, wrong address, one fee output for two
+// vaults, fee values above the ceiling, applying a fee change before its
+// delay), and the owner closing a vault while the fee config is broken.
 //
 // Attacks are built with LetThroughEvaluator, so each one is signed and sent
-// to the node, and the test checks the node refused it and the vault is
-// unchanged. Runs only when a devnet is up (INDEXER_URL) and the blueprint is
+// to the node. An attack passes only when the local evaluation failed a
+// script and the node refused the transaction for a failing script (not for
+// funds, fees or anything else), with every vault it touches unchanged. Runs only when a devnet is up (INDEXER_URL) and the blueprint is
 // bundled; `just test` starts the devnet. With CARDANO_INIT_REQUIRE_DEVNET set,
 // a missing blueprint fails instead of skipping.
 
 import { existsSync, writeFileSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { type BuiltTx, minCoin, type NetworkInput, output, TxBuilder, YaciProvider } from "@meshsdk/core";
-import { walletDatumToData } from "@contracts-library/meshjs";
+import {
+  type BuiltTx,
+  type MeshWallet,
+  mint,
+  minCoin,
+  type NetworkInput,
+  output,
+  type PartEntry,
+  resolveNativeScriptHash,
+  TxBuilder,
+  YaciProvider,
+} from "@meshsdk/core";
+import { applyParts, walletDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "../src/blueprint.js";
 import {
   ADA_BUDGET,
+  type BudgetAsset,
   chainTime,
   type ChainInput,
   Fleet,
@@ -31,6 +45,7 @@ import {
   launchSettingsInstance,
   planVault,
   ProtocolFee,
+  settingsScriptOf,
   Vault,
   type VaultContext,
   vaultDatum,
@@ -41,11 +56,14 @@ import {
   devnetNetwork,
   fundedAccount,
   LetThroughEvaluator,
+  nodeReason,
   poll,
   submit,
+  topup,
   wait,
   waitForHash,
 } from "./devnet.js";
+import { feesByAsset, vaultSpends } from "../src/history.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -68,7 +86,17 @@ const ADA = 1_000_000n;
 const DAY = 86_400_000;
 
 /** The devnet fee config: 1% with a 1 ADA floor (both at the ceilings). */
-const FEE = { rateBps: 100, floor: 1_000_000n };
+const FEE = { rateBps: 100, floor: 1_000_000n, tokenFloors: [] as { unit: string; floor: bigint }[] };
+
+/** How the Conway ledger reports a Plutus script that failed in phase 2. */
+const SCRIPT_FAILURE = /ValidationTagMismatch|PlutusFailure/;
+
+function quantityAt(utxos: { output: { amount: { unit: string; quantity: string }[] } }[], unit: string): bigint {
+  return utxos
+    .flatMap((u) => u.output.amount)
+    .filter((a) => a.unit === unit)
+    .reduce((s, a) => s + BigInt(a.quantity), 0n);
+}
 
 function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string }[] } }[]): bigint {
   return utxos
@@ -83,20 +111,20 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
     async () => {
       const provider = new YaciProvider(indexerUrl, adminUrl);
       const network: NetworkInput = await devnetNetwork(provider, indexerUrl, adminUrl);
-      const input: ChainInput = { provider, network, proposeTtlMs: 20_000 };
+      const input: ChainInput = { provider, network, proposeTtlMs: 20_000, spendTtlMs: 20_000 };
       // The same chain, with attacks let through to the node.
       const attackEvaluator = new LetThroughEvaluator(new TxBuilder({ network, provider }).evaluator!);
       const attackInput: ChainInput = { ...input, evaluator: attackEvaluator };
+      const attackBuilder = () => new TxBuilder({ network, provider, evaluator: attackEvaluator });
 
-      const [protocolKey, treasury, owner, agentA, agentB, agentE, seller] = await Promise.all([
-        fundedAccount(provider, ["10", "100"]),
-        fundedAccount(provider, ["5"]),
-        fundedAccount(provider, ["10", "2000", "2000", "100", "100"]),
-        fundedAccount(provider, ["10", "100"]),
-        fundedAccount(provider, ["10", "100"]),
-        fundedAccount(provider, ["10", "100"]),
-        fundedAccount(provider, ["5"]),
-      ]);
+      // One at a time: see fundedAccount.
+      const protocolKey = await fundedAccount(provider, ["10", "100"]);
+      const treasury = await fundedAccount(provider, ["5"]);
+      const owner = await fundedAccount(provider, ["10", "2000", "2000", "100", "100"]);
+      const agentA = await fundedAccount(provider, ["10", "100"]);
+      const agentB = await fundedAccount(provider, ["10", "100"]);
+      const agentE = await fundedAccount(provider, ["10", "100"]);
+      const seller = await fundedAccount(provider, ["5"]);
 
       // --- protocol and fleet Settings -------------------------------------
       const feeLaunch = await launchSettingsInstance({
@@ -127,7 +155,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
         agent: agent.keyHash,
         float: agent.address,
         expiresAt,
-        budget: ADA_BUDGET,
+        budget: ADA_BUDGET as BudgetAsset,
         interval: DAY,
         maxSpend: 200n * ADA,
         cosignAbove: 30n * ADA,
@@ -136,18 +164,21 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
         maxTxFee: 3n * ADA,
       });
 
-      const createVault = async (d: Omit<VaultDeployment, "seedUtxo" | "owner">, deposit: bigint) => {
+      const createVault = async (d: Omit<VaultDeployment, "seedUtxo" | "owner">, deposit: { unit: string; quantity: string }[]) => {
         const deployment = await planVault({ ...input, ownerWallet: owner.wallet }, d);
         const vault = new Vault(input, deployment, ctx);
-        const built = await vault.create(owner.wallet, [{ unit: "lovelace", quantity: deposit.toString() }]);
+        const built = await vault.create(owner.wallet, deposit);
         await submit(provider, built);
         return { vault, deployment, built };
       };
+      const lovelace = (n: bigint) => [{ unit: "lovelace", quantity: n.toString() }];
 
-      const a: { vault: Vault; deployment: VaultDeployment } = await createVault(vaultParams(agentA, "agent-a", now + 7 * DAY), 600n * ADA);
-      const b: { vault: Vault; deployment: VaultDeployment } = await createVault(vaultParams(agentB, "agent-b", now + 7 * DAY), 300n * ADA);
+      const a: { vault: Vault; deployment: VaultDeployment } = await createVault(vaultParams(agentA, "agent-a", now + 7 * DAY), lovelace(600n * ADA));
+      const b: { vault: Vault; deployment: VaultDeployment } = await createVault(vaultParams(agentB, "agent-b", now + 7 * DAY), lovelace(300n * ADA));
       // A vault whose key expires two minutes from now, for the expiry attack.
-      const e = await createVault(vaultParams(agentE, "agent-e", now + 120_000), 50n * ADA);
+      const e = await createVault(vaultParams(agentE, "agent-e", now + 120_000), lovelace(50n * ADA));
+      // A vault with one-minute periods, for the backdating attack.
+      const f = await createVault({ ...vaultParams(agentA, "agent-f", now + 7 * DAY), interval: 60_000 }, lovelace(50n * ADA));
       const vaultA = a.vault;
       const vaultB = b.vault;
 
@@ -166,22 +197,59 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       );
       const stakeDeposits = 3n * BigInt(params.keyDeposit);
 
+      // The ledger minimum of a fee output tagged to `walletHash`, from the
+      // ledger's formula: what the treasury receives when the fee owed is less.
+      const taggedMin = (walletHash: string, lovelaceQty: bigint, extra: { unit: string; quantity: string }[] = []) =>
+        minCoin(
+          output({
+            address: treasury.address,
+            value: [{ unit: "lovelace", quantity: lovelaceQty.toString() }, ...extra],
+            datum: { type: "inline", data: walletHash },
+          }),
+          { coinsPerUtxoSize: params.coinsPerUtxoSize },
+        );
+      const max = (x: bigint, y: bigint) => (x > y ? x : y);
+
       const treasuryBalance = async () => lovelaceAt(await provider.fetchAddressUTxOs(treasury.address));
       const tagged = async (walletHash: string) =>
-        (await provider.fetchAddressUTxOs(treasury.address)).filter((u) => u.output.plutusData !== undefined && u.output.plutusData.includes(walletHash));
+        (await provider.fetchAddressUTxOs(treasury.address)).filter((u) => u.output.plutusData === `581c${walletHash}`);
+
+      // A non-budget token in the ADA vault A, to show it cannot leave.
+      const ownerPolicy = { type: "sig" as const, keyHash: owner.keyHash };
+      const policyId = resolveNativeScriptHash(ownerPolicy);
+      const usdUnit = `${policyId}${Buffer.from("USD").toString("hex")}`;
+      const otherUnit = `${policyId}${Buffer.from("OTHER").toString("hex")}`;
+      await submit(
+        provider,
+        await new TxBuilder({ network, provider }).build(
+          [mint.native({ script: ownerPolicy, assets: { [usdUnit.slice(56)]: 1_000_000_000n, [otherUnit.slice(56)]: 5n } })],
+          { payer: owner.wallet },
+        ),
+      );
+      await submit(provider, await vaultA.deposit(owner.wallet, [{ unit: otherUnit, quantity: "5" }]));
+      expect(quantityAt([(await vaultA.read())!.utxo], otherUnit)).toBe(5n);
 
       // --- happy path: refill the float, pay the treasury -------------------
       const treasury0 = await treasuryBalance();
+      const before1 = (await vaultA.read())!;
       const refill = await vaultA.spend(agentA.wallet, 10n * ADA);
       await submit(provider, refill);
       const stateA1 = (await vaultA.read())!;
-      // 1% of 10 ADA is 0.1 ADA, under the 1 ADA floor; the output carries the
-      // ledger minimum the client puts in a tagged output (1.3 ADA).
-      expect(await treasuryBalance()).toBe(treasury0 + 1_300_000n);
+      // 1% of 10 ADA is 0.1 ADA, under the 1 ADA floor: the floor is owed, and
+      // the treasury receives it or the ledger minimum of the tagged output.
+      const fee1 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
+      expect(await treasuryBalance()).toBe(treasury0 + fee1);
       expect(await tagged(vaultA.walletHash)).toHaveLength(1);
-      expect(stateA1.lovelace).toBe(stateA0.lovelace - 11_300_000n);
-      expect(stateA1.state.accSpend).toBe(11_300_000n);
+      expect(stateA1.lovelace).toBe(before1.lovelace - 10n * ADA - fee1);
+      expect(stateA1.state.accSpend).toBe(10n * ADA + fee1);
+      expect(quantityAt([stateA1.utxo], otherUnit)).toBe(5n);
       const refillNetworkFee = refill.fee;
+
+      // The spend history read back from the chain names this refill and its fee.
+      const historyA = await vaultSpends(vaultA, treasury.address);
+      expect(historyA.map((x) => x.txHash)).toEqual([refill.txHash]);
+      expect(historyA[0]!.outflow).toBe(10n * ADA + fee1);
+      expect(feesByAsset(historyA).get("lovelace")).toBe(fee1);
 
       // The seller is paid from the float with an ordinary payment.
       const sellerBefore = lovelaceAt(await provider.fetchAddressUTxOs(seller.address));
@@ -198,6 +266,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       // A direct payment to an allow-listed seller from the vault.
       await submit(provider, await vaultA.spend(agentA.wallet, 5n * ADA, { to: seller.address }));
       expect(lovelaceAt(await provider.fetchAddressUTxOs(seller.address))).toBe(sellerBefore + 10n * ADA);
+      const fee2 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
 
       // Above the co-sign amount, the owner signs too.
       const big = await vaultA.spend(agentA.wallet, 40n * ADA);
@@ -207,118 +276,249 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await big.submit();
       await waitForHash(provider, big.txHash);
       const stateA2 = (await vaultA.read())!;
-      // 11.3 + 6.3 + 41.3 ADA spent this period.
-      expect(stateA2.state.accSpend).toBe(58_900_000n);
+      // 1% of 40 ADA is 0.4 ADA, under the floor again.
+      const fee3 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
+      expect(stateA2.state.accSpend).toBe(10n * ADA + fee1 + 5n * ADA + fee2 + 40n * ADA + fee3);
 
       // An owner deposit runs no spender script and pays no fee.
       const treasuryBeforeDeposit = await treasuryBalance();
-      await submit(provider, await vaultB.deposit(owner.wallet, [{ unit: "lovelace", quantity: "20000000" }]));
+      await submit(provider, await vaultB.deposit(owner.wallet, lovelace(20n * ADA)));
       expect(await treasuryBalance()).toBe(treasuryBeforeDeposit);
 
-      // --- attacks: each is sent to the node and refused ---------------------
-      const attackA = new Vault(attackInput, a.deployment, ctx);
-      const attackB = new Vault(attackInput, b.deployment, ctx);
-      const refused = async (name: string, vault: Vault, attempt: () => Promise<BuiltTx>, extra: Account[] = []) => {
-        const before = (await vault.read())!.utxo.input;
+      // --- a token budget: the rate in the token, the floor's ADA from the float
+      const t = await createVault(
+        {
+          ...vaultParams(agentB, "agent-t", now + 7 * DAY),
+          budget: { policyId, assetName: usdUnit.slice(56) },
+          maxTokenFloor: 1_000_000n,
+          maxSpend: 100_000_000n,
+          cosignAbove: 50_000_000n,
+        },
+        [...lovelace(5n * ADA), { unit: usdUnit, quantity: "500000000" }],
+      );
+      const t0 = (await t.vault.read())!;
+      const tokenRefill = await t.vault.spend(agentB.wallet, 10_000_000n);
+      await submit(provider, tokenRefill);
+      const t1 = (await t.vault.read())!;
+      // 1% of 10,000,000 units is 100,000 units, the fee, paid in the token
+      // from the vault (the ADA floor is for ADA vaults). The fee output's
+      // minimum ADA comes from the float: the vault's ADA does not move.
+      expect(t1.lovelace).toBe(t0.lovelace);
+      expect(t1.balance).toBe(t0.balance - 10_100_000n);
+      expect(t1.state.accSpend).toBe(10_100_000n);
+      const tokenFee = await tagged(t.vault.walletHash);
+      expect(tokenFee).toHaveLength(1);
+      expect(quantityAt(tokenFee, usdUnit)).toBe(100_000n);
+      expect(quantityAt(await provider.fetchAddressUTxOs(agentB.address), usdUnit)).toBe(10_000_000n);
+
+      // --- attacks: each is sent to the node and refused for a failing script
+      const log: string[] = [];
+      const refused = async (name: string, vaults: Vault[], build: () => Promise<BuiltTx>, signers: MeshWallet[]) => {
+        const before = await Promise.all(vaults.map(async (v) => (await v.read())!.utxo.input));
         attackEvaluator.failed = false;
+        const built = await build();
+        expect(attackEvaluator.failed, `${name}: the local evaluation must fail a script`).toBe(true);
+        for (const w of signers) await built.sign({ signers: w });
         let error: unknown;
         try {
-          const built = await attempt();
-          for (const w of extra) await built.sign({ signers: w.wallet });
-          await built.sign();
           await built.submit();
-          await waitForHash(provider, built.txHash);
         } catch (err) {
           error = err;
         }
-        expect(error, `${name} must be refused`).toBeDefined();
-        expect(attackEvaluator.failed, `${name}: a script must fail`).toBe(true);
-        expect((await vault.read())!.utxo.input, `${name}: vault unchanged`).toEqual(before);
-        log.push(`refused: ${name}: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
+        expect(error, `${name} must be refused by the node`).toBeDefined();
+        const reason = nodeReason(error);
+        expect(reason, `${name}: the node must refuse it for a failing script`).toMatch(SCRIPT_FAILURE);
+        for (const [i, v] of vaults.entries()) {
+          expect((await v.read())!.utxo.input, `${name}: ${v.deployment.name} unchanged`).toEqual(before[i]);
+        }
+        log.push(`refused: ${name}: ${reason.match(SCRIPT_FAILURE)?.[0]}`);
       };
-      const log: string[] = [];
+      const attackA = new Vault(attackInput, a.deployment, ctx);
+      const attackB = new Vault(attackInput, b.deployment, ctx);
+      const attackSpend = (v: Vault, payer: MeshWallet, amount: bigint, opts = {}) => () => v.spend(payer, amount, opts);
 
-      // Over budget: 58.9 spent, a further 150 ADA (+ fee) passes 200.
-      await refused("over budget", attackA, () => attackA.spend(agentA.wallet, 150n * ADA), [owner]);
+      // Over budget: 58+ ADA spent, a further 150 ADA (+ fee) passes 200.
+      await refused("over budget", [attackA], attackSpend(attackA, agentA.wallet, 150n * ADA), [agentA.wallet, owner.wallet]);
 
-      // Backdated: a validity range reaching into the previous period.
-      const t = await chainTime(provider);
-      await refused("backdated period", attackA, () =>
-        attackA.spend(agentA.wallet, 1n * ADA, { now: t - DAY, validUntil: t + 60_000 }),
+      // Backdated: vault F has one-minute periods; a spend whose validity
+      // starts in the previous period is refused.
+      const tb = await chainTime(provider);
+      const attackF = new Vault(attackInput, f.deployment, ctx);
+      await refused(
+        "backdated period",
+        [attackF],
+        attackSpend(attackF, agentA.wallet, 1n * ADA, { now: tb - 60_000, validUntil: tb + 15_000 }),
+        [agentA.wallet],
       );
 
-      // Wrong agent key: agent B (a fleet member) signs and pays for vault A.
-      await refused("wrong agent key", attackA, () =>
-        attackA.spend(agentB.wallet, 1n * ADA, { signers: [agentB.keyHash] }),
-      );
+      // Wrong agent key: agent B signs and pays for vault A, with the change
+      // going to vault A's float so the allow-list is not what refuses it.
+      const partsWrongKey = async () =>
+        attackBuilder().build(await attackA.spendParts(1n * ADA, { signers: [agentB.keyHash] }), {
+          payer: { changeAddress: agentA.address, utxos: await provider.fetchAddressUTxOs(agentB.address) },
+        });
+      await refused("wrong agent key", [attackA], partsWrongKey, [agentB.wallet]);
 
       // Missing co-sign: 40 ADA with the agent's signature only.
-      await refused("missing co-sign", attackA, () =>
-        attackA.spend(agentA.wallet, 40n * ADA, { signers: [agentA.keyHash] }),
+      await refused(
+        "missing co-sign",
+        [attackA],
+        attackSpend(attackA, agentA.wallet, 40n * ADA, { signers: [agentA.keyHash] }),
+        [agentA.wallet],
+      );
+
+      // A non-budget asset: the 5 OTHER tokens deposited in vault A leave with a refill.
+      await refused(
+        "non-budget asset taken",
+        [attackA],
+        // 2 ADA: a payout carrying a token needs more than 1 ADA to meet the ledger minimum.
+        attackSpend(attackA, agentA.wallet, 2n * ADA, { payoutExtra: [{ unit: otherUnit, quantity: "5" }] }),
+        [agentA.wallet],
       );
 
       // Fee underpaid: at 1%, 140 ADA owes 1.4 ADA; pay 1.3. Vault A has
-      // spent 58.9 ADA this period, so this runs on vault B.
-      await refused("fee underpaid", attackB, () =>
-        attackB.spend(agentB.wallet, 140n * ADA, { feeOverride: { lovelace: 1_300_000n } }),
-        [owner],
+      // spent 58+ ADA this period, so this runs on vault B.
+      await refused(
+        "fee underpaid",
+        [attackB],
+        attackSpend(attackB, agentB.wallet, 140n * ADA, { feeOverride: { lovelace: 1_300_000n } }),
+        [agentB.wallet, owner.wallet],
       );
 
       // Fee to the wrong address: an allow-listed seller instead of the treasury.
-      await refused("fee to the wrong address", attackB, () =>
-        attackB.spend(agentB.wallet, 1n * ADA, { feeOverride: { address: seller.address } }),
+      await refused(
+        "fee to the wrong address",
+        [attackB],
+        attackSpend(attackB, agentB.wallet, 1n * ADA, { feeOverride: { address: seller.address } }),
+        [agentB.wallet],
       );
+
+      // Applying a fee change before its delay: the protocol proposes, then
+      // applies at once. The library refuses that locally, so the attack hands
+      // it a datum claiming the delay is over; the validator reads the real one.
+      const early = await protocol.proposeFee({ treasury: treasury.address, rateBps: 50, floor: 500_000n, tokenFloors: [] });
+      await submit(provider, early.built);
+      const pendingFee = await protocol.fetch();
+      const tApply = await chainTime(provider);
+      expect(tApply).toBeLessThan(early.applyAfter);
+      await refused(
+        "fee change applied before its delay",
+        [],
+        async () =>
+          attackBuilder().build(
+            applyParts({
+              script: settingsScriptOf(feeLaunch.deployment),
+              settingsUtxo: pendingFee.utxo,
+              datum: {
+                current: feeConfigToData({ treasury: treasury.address, ...FEE }),
+                next: feeConfigToData({ treasury: treasury.address, rateBps: 50, floor: 500_000n, tokenFloors: [] }),
+                nextApply: tApply,
+              },
+              validFrom: tApply,
+              applyAuth: { kind: "key", hash: feeLaunch.deployment.authKeyHash },
+            }),
+            { payer: protocolKey.wallet },
+          ),
+        [protocolKey.wallet],
+      );
+      expect((await protocol.read()).current).toEqual({ treasury: treasury.address, ...FEE });
+      // Let the proposal through after its delay, then restore the devnet fee.
+      await poll(() => chainTime(provider), (time) => time >= early.applyAfter, 120, 1000);
+      await submit(provider, await protocol.applyFee());
+      const restore = await protocol.proposeFee({ treasury: treasury.address, ...FEE });
+      await submit(provider, restore.built);
+      await poll(() => chainTime(provider), (time) => time >= restore.applyAfter, 120, 1000);
+      await submit(provider, await protocol.applyFee());
+      expect((await protocol.read()).current).toEqual({ treasury: treasury.address, ...FEE });
+
+      // --- two vaults in one transaction ------------------------------------
+      // Each vault's allow-list must admit the other's continuation output, so
+      // two vaults made for this, sharing agent A's key and float, list each
+      // other's address. Their seeds are fresh small UTxOs, chosen first.
+      await topup(provider, owner.address, "7");
+      await topup(provider, owner.address, "8");
+      const ownerUtxos = await provider.fetchAddressUTxOs(owner.address);
+      const seedOf = (ada: string) => {
+        const u = ownerUtxos.find((x) => x.output.amount.length === 1 && x.output.amount[0]!.quantity === `${ada}000000`)!;
+        return { txHash: u.input.txHash, outputIndex: u.input.outputIndex };
+      };
+      const pairParams = (name: string) => ({ ...vaultParams(agentA, name, now + 7 * DAY), owner: owner.keyHash });
+      let c: VaultDeployment = { ...pairParams("pair-c"), seedUtxo: seedOf("7") };
+      let dd: VaultDeployment = { ...pairParams("pair-d"), seedUtxo: seedOf("8") };
+      const addrC = new Vault(input, c, ctx).address;
+      const addrD = new Vault(input, dd, ctx).address;
+      c = { ...c, sellers: [seller.address, addrD] };
+      dd = { ...dd, sellers: [seller.address, addrC] };
+      for (const v of [c, dd]) {
+        const vault = new Vault(input, v, ctx);
+        await submit(provider, await vault.create(owner.wallet, lovelace(100n * ADA)));
+      }
 
       // Two vault spends only fit in one transaction with reference scripts.
       let referenceScriptsLovelace = 0n;
-      for (const v of [a, b]) {
-        const pub = await v.vault.publishReferenceScripts(owner.wallet);
+      const withRefs: Record<string, VaultDeployment> = {};
+      for (const v of [a.deployment, c, dd]) {
+        const pub = await new Vault(input, v, ctx).publishReferenceScripts(owner.wallet);
         await submit(provider, pub.built);
-        v.deployment = { ...v.deployment, refs: pub.refs };
-        if (v === a) {
+        withRefs[v.name] = { ...v, refs: pub.refs };
+        if (v === a.deployment) {
           referenceScriptsLovelace = lovelaceAt(
-            (await provider.fetchUTxOs(pub.built.txHash)).filter((u) => u.output.address === v.vault.referenceAddress),
+            (await provider.fetchUTxOs(pub.built.txHash)).filter((u) => u.output.address === vaultA.referenceAddress),
           );
         }
       }
-      const refA = new Vault(input, a.deployment, ctx);
-      const refB = new Vault(input, b.deployment, ctx);
-      const refAttackA = new Vault(attackInput, a.deployment, ctx);
-      const refAttackB = new Vault(attackInput, b.deployment, ctx);
 
       // A refill through reference scripts costs less in network fee.
-      const refRefill = await refA.spend(agentA.wallet, 1n * ADA);
+      const refRefill = await new Vault(input, withRefs["agent-a"]!, ctx).spend(agentA.wallet, 1n * ADA);
       await submit(provider, refRefill);
       const refillNetworkFeeWithRefs = refRefill.fee;
 
-      // One fee output for two vaults: A and B spend together, one fee tagged A.
+      const pairC = new Vault(input, withRefs["pair-c"]!, ctx);
+      const pairD = new Vault(input, withRefs["pair-d"]!, ctx);
+      const attackC = new Vault(attackInput, withRefs["pair-c"]!, ctx);
+      const attackD = new Vault(attackInput, withRefs["pair-d"]!, ctx);
+
+      // A transaction holds one validity interval: the second vault's spend
+      // drops its own, which is the same (both are built from one `now`).
+      const withoutValidity = (parts: PartEntry[]): PartEntry[] => {
+        const flat: unknown[] = [];
+        const walk = (x: unknown) => (Array.isArray(x) ? x.forEach(walk) : flat.push(x));
+        walk(parts);
+        return flat.filter((p) => (p as { kind?: string }).kind !== "validity") as PartEntry[];
+      };
+
+      // One fee output for two vaults: C and D spend together, one fee tagged C.
       const tNow = await chainTime(provider);
-      const partsA = await refAttackA.spendParts(1n * ADA, { now: tNow });
-      const partsB = await refAttackB.spendParts(1n * ADA, { now: tNow });
-      const withoutFee = partsB.slice(0, -1); // drop B's own fee output
-      await refused("one fee output for two vaults", attackA, () =>
-        new TxBuilder({ network, provider, evaluator: attackEvaluator }).build([...partsA, ...withoutFee], {
-          payer: agentA.wallet,
-        }),
-        [agentB],
+      await refused(
+        "one fee output for two vaults",
+        [attackC, attackD],
+        async () => {
+          const partsC = await attackC.spendParts(1n * ADA, { now: tNow });
+          const partsD = withoutValidity(await attackD.spendParts(1n * ADA, { now: tNow })).slice(0, -1); // drop D's own fee output
+          return attackBuilder().build([...partsC, ...partsD], { payer: agentA.wallet });
+        },
+        [agentA.wallet],
       );
       // Control: the same pair with a fee output each goes through.
+      const tPair = await chainTime(provider);
       const both = await new TxBuilder({ network, provider }).build(
-        [...(await refA.spendParts(1n * ADA)), ...(await refB.spendParts(1n * ADA))],
+        [...(await pairC.spendParts(1n * ADA, { now: tPair })), ...withoutValidity(await pairD.spendParts(1n * ADA, { now: tPair }))],
         { payer: agentA.wallet },
       );
-      await both.sign({ signers: agentB.wallet });
       await submit(provider, both);
-      expect(await tagged(vaultA.walletHash)).toHaveLength(5);
-      expect(await tagged(vaultB.walletHash)).toHaveLength(1);
+      expect(await tagged(pairC.walletHash)).toHaveLength(1);
+      expect(await tagged(pairD.walletHash)).toHaveLength(1);
 
       // Expired key: vault E's key expired; a spend valid past it is refused.
       const ePlan = e.deployment;
       await poll(() => chainTime(provider), (time) => time > ePlan.expiresAt, 180, 1000);
       const attackE = new Vault(attackInput, ePlan, ctx);
       const tE = await chainTime(provider);
-      await refused("expired key", attackE, () =>
-        attackE.spend(agentE.wallet, 1n * ADA, { now: tE, validUntil: tE + 60_000 }),
+      await refused(
+        "expired key",
+        [attackE],
+        attackSpend(attackE, agentE.wallet, 1n * ADA, { now: tE, validUntil: tE + 15_000 }),
+        [agentE.wallet],
       );
 
       // --- fleet freeze -------------------------------------------------------
@@ -328,7 +528,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await poll(() => chainTime(provider), (time) => time >= freeze.applyAfter, 120, 1000);
       await submit(provider, await fleet.applyPending());
       expect((await fleet.read()).frozen).toBe(true);
-      await refused("frozen fleet", attackB, () => attackB.spend(agentB.wallet, 1n * ADA));
+      await refused("frozen fleet", [attackB], attackSpend(attackB, agentB.wallet, 1n * ADA), [agentB.wallet]);
       const freezeToRefusalMs = Date.now() - freezeStart;
 
       const unfreeze = await fleet.proposeUnfreeze();
@@ -339,22 +539,24 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await submit(provider, await vaultB.spend(agentB.wallet, 1n * ADA));
 
       // --- fee values above the ceiling, then the owner closes --------------
-      const bad = await protocol.proposeFee({ treasury: treasury.address, rateBps: 200, floor: 1_000_000n }, { unchecked: true });
+      const bad = await protocol.proposeFee({ treasury: treasury.address, rateBps: 200, floor: 1_000_000n, tokenFloors: [] }, { unchecked: true });
       await submit(provider, bad.built);
       await poll(() => chainTime(provider), (time) => time >= bad.applyAfter, 120, 1000);
       await submit(provider, await protocol.applyFee());
       expect((await protocol.read()).current.rateBps).toBe(200);
-      await refused("fee values above the ceiling", attackB, () => attackB.spend(agentB.wallet, 1n * ADA));
+      await refused("fee values above the ceiling", [attackB], attackSpend(attackB, agentB.wallet, 1n * ADA), [agentB.wallet]);
 
       // The owner can still close a vault and take everything back.
-      const vaultALovelace = (await vaultA.read())!.lovelace;
-      const ownerBefore = lovelaceAt(await provider.fetchAddressUTxOs(owner.address));
+      const vaultABefore = (await vaultA.read())!;
+      const ownerBefore = await provider.fetchAddressUTxOs(owner.address);
       const close = await vaultA.close(owner.wallet);
       await submit(provider, close);
       expect(await vaultA.read()).toBeNull();
-      const ownerAfter = lovelaceAt(await provider.fetchAddressUTxOs(owner.address));
-      // Vault funds plus the three stake deposits come back, less the network fee.
-      expect(ownerAfter).toBe(ownerBefore + vaultALovelace + 3n * BigInt(params.keyDeposit) - close.fee);
+      const ownerAfter = await provider.fetchAddressUTxOs(owner.address);
+      // Vault funds plus the three stake deposits come back, less the network
+      // fee, and so does the non-budget token.
+      expect(lovelaceAt(ownerAfter)).toBe(lovelaceAt(ownerBefore) + vaultABefore.lovelace + 3n * BigInt(params.keyDeposit) - close.fee);
+      expect(quantityAt(ownerAfter, otherUnit)).toBe(quantityAt(ownerBefore, otherUnit) + 5n);
 
       // Fixing the fee config brings agent spends back.
       const fix = await protocol.proposeFee({ treasury: treasury.address, ...FEE });
@@ -368,6 +570,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
         stakeDepositsLovelace: stakeDeposits.toString(),
         referenceScriptsLovelace: referenceScriptsLovelace.toString(),
         refundableLovelacePerVault: (vaultMinLovelace + stakeDeposits + referenceScriptsLovelace).toString(),
+        feeOutputLovelace: fee1.toString(),
         networkFeePerRefillLovelace: refillNetworkFee.toString(),
         networkFeePerRefillWithReferenceScriptsLovelace: refillNetworkFeeWithRefs.toString(),
         freezeToFirstRefusedSpendMs: freezeToRefusalMs,

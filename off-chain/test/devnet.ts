@@ -44,11 +44,15 @@ export async function fundedAccount(provider: YaciProvider, ada: string[]): Prom
   });
   await wallet.init();
   const address = await wallet.getChangeAddress();
-  for (const amount of ada) await provider.addressTopup(address, amount);
-  await poll(
-    () => provider.fetchAddressUTxOs(address),
-    (u) => u.length >= ada.length,
-  );
+  // The devnet faucet spends from one wallet: a top-up sent before the last
+  // one confirms reuses its inputs and fails, so wait for each to land.
+  for (const [i, amount] of ada.entries()) {
+    await provider.addressTopup(address, amount);
+    await poll(
+      () => provider.fetchAddressUTxOs(address),
+      (u) => u.length > i,
+    );
+  }
   const { deserializeAddress } = await import("@meshsdk/core");
   return { wallet, address, keyHash: deserializeAddress(address).pubKeyHash };
 }
@@ -60,11 +64,32 @@ export async function devnetNetwork(provider: YaciProvider, indexerUrl: string, 
   );
 }
 
+/** Top up an existing address from the faucet and wait until it holds one more UTxO. */
+export async function topup(provider: YaciProvider, address: string, ada: string): Promise<void> {
+  const before = (await provider.fetchAddressUTxOs(address)).length;
+  await provider.addressTopup(address, ada);
+  await poll(
+    () => provider.fetchAddressUTxOs(address),
+    (u) => u.length > before,
+  );
+}
+
+/** The node's own words for a refused submission: Mesh's error carries them as its cause. */
+export function nodeReason(err: unknown): string {
+  const cause = (err as { cause?: unknown } | undefined)?.cause;
+  return cause instanceof Error ? cause.message : JSON.stringify(cause ?? String(err));
+}
+
 /** Sign with the payer (and any extra wallets), submit, wait. Returns the hash. */
 export async function submit(provider: YaciProvider, built: BuiltTx, extra: MeshWallet[] = []): Promise<string> {
   await built.sign();
   for (const w of extra) await built.sign({ signers: w });
-  await built.submit();
+  try {
+    await built.submit();
+  } catch (e) {
+    // Mesh's error names only the outcome; the node's reason is its cause.
+    throw new Error(`${(e as Error).message}\nnode said: ${nodeReason(e)}`);
+  }
   await waitForHash(provider, built.txHash);
   return built.txHash;
 }
