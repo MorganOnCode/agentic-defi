@@ -11,7 +11,7 @@ import {
   waitForTx,
   walletFromMnemonic,
 } from "../node.js";
-import { Vault } from "../vault.js";
+import { unitOf, Vault } from "../vault.js";
 
 // A demo agent: buys quotes from the demo seller, paying each 402 from its
 // float, and refills the float from its vault by itself when it runs low. It
@@ -37,7 +37,8 @@ const client = new AgentClient(new Vault({ provider, network }, deployment, cont
   onCosign: queueWriter(d),
 });
 
-const show = (l: bigint) => `${(Number(l) / 1e6).toFixed(2)} ADA`;
+const unit = unitOf(deployment.budget);
+const show = (q: bigint) => (unit === "lovelace" ? `${(Number(q) / 1e6).toFixed(2)} ADA` : `${q} of ${unit}`);
 
 for (let i = 1; i <= Number(callsArg); i++) {
   const ask = await fetch(sellerUrl);
@@ -45,7 +46,14 @@ for (let i = 1; i <= Number(callsArg); i++) {
     console.log(`call ${i}: seller answered ${ask.status}`);
     continue;
   }
-  const { price, payTo } = (await ask.json()) as { price: string; payTo: string };
+  const invoice = (await ask.json()) as { price: string; unit?: string; payTo: string; network?: string };
+  const { price, payTo } = invoice;
+  // Pay only what this vault budgets, on this network: a price in another
+  // asset would be paid in the wrong one.
+  if ((invoice.unit ?? "lovelace") !== unit || invoice.network !== env.network) {
+    console.log(`call ${i}: the seller asks for ${invoice.unit ?? "lovelace"} on ${invoice.network}; this vault pays ${unit} on ${env.network}; stopping`);
+    break;
+  }
   const s = await client.status();
   console.log(`call ${i}: price ${show(BigInt(price))}; float ${show(s.float)}, budget left ${show(s.budgetLeft)}`);
   const payment = await client.pay(payTo, BigInt(price), (h) => waitForTx(provider, h));

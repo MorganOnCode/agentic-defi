@@ -1,11 +1,23 @@
-import { type BuiltTx, core, networkConfig, output, TxBuilder, type TxWallet } from "@meshsdk/core";
+import {
+  type BuiltTx,
+  core,
+  deserializeDatum,
+  networkConfig,
+  output,
+  resolveScriptHash,
+  serializeRewardAddress,
+  signedKeyHashes,
+  TxBuilder,
+  type TxWallet,
+} from "@meshsdk/core";
 
 import {
   budgetLeft,
+  type SpendQuote,
   chainTime,
+  type FeeSnapshot,
   lossLimit,
   periodEnd,
-  type SpendQuote,
   unitOf,
   type Vault,
 } from "./vault.js";
@@ -136,8 +148,8 @@ export class AgentClient {
    * the owner's key after the agent signs, it is handed to `onCosign` for the
    * owner; otherwise it is submitted at once.
    */
-  async requestRefill(amount: bigint): Promise<RefillResult> {
-    const { built, quote, validUntil } = await this.vault.prepareSpend(this.wallet, amount);
+  async requestRefill(amount: bigint, fees?: FeeSnapshot): Promise<RefillResult> {
+    const { built, quote, validUntil } = await this.vault.prepareSpend(this.wallet, amount, { fees });
     await built.sign();
     if (built.missing.some((k) => k.keyHash === this.vault.deployment.owner)) {
       const pending: PendingCosign = {
@@ -162,43 +174,50 @@ export class AgentClient {
   /**
    * Pay a seller `amount` of the budget asset from the float. When the float
    * is short, refill it first: at least the shortfall, up to `floatTarget`
-   * when the budget allows, and fail before submitting anything when even the
-   * shortfall does not fit. A refill that needs the owner's co-sign is queued
-   * through `onCosign` and returned; the payment waits for it.
+   * when the budget and the vault allow. Everything is priced from one read
+   * of the fee Settings and checked before anything is submitted: the budget
+   * left, the vault's balance, and the float's ADA for both network fees (the
+   * refill's is capped by the vault's `maxTxFee`). A refill that needs the
+   * owner's co-sign is queued through `onCosign` and returned; the payment
+   * waits for it.
    */
   async pay(to: string, amount: bigint, wait: (txHash: string) => Promise<void>): Promise<PayResult> {
     const reserve = this.opts.feeReserve ?? 2_000_000n;
+    const d = this.vault.deployment;
     const ada = this.unit === "lovelace";
     const float = await this.floatHoldings();
-    // What the float must hold in budget units, network-fee reserve included for ADA.
-    const needed = amount + (ada ? reserve : 0n);
+    // After a refill the float has paid the refill's network fee (at most
+    // maxTxFee) and must still hold the payment and its network fee.
+    const refillFee = d.maxTxFee;
+    const neededBudget = ada ? amount + reserve + refillFee : amount;
     let refill: RefillResult | undefined;
-    if (float.budget < needed) {
-      const shortfall = needed - float.budget;
+    if (float.budget < (ada ? amount + reserve : amount)) {
+      const fees = await this.vault.protocol.fetch();
+      const shortfall = neededBudget - float.budget;
       const target = this.opts.floatTarget !== undefined && this.opts.floatTarget > float.budget
         ? this.opts.floatTarget - float.budget
         : 0n;
       const now = await chainTime(this.vault.input.provider);
       const v = await this.vault.read();
-      if (!v) throw new Error(`Vault ${this.vault.deployment.name} is closed or not created`);
-      const left = budgetLeft(this.vault.deployment, v.state, now);
+      if (!v) throw new Error(`Vault ${d.name} is closed or not created`);
+      const left = budgetLeft(d, v.state, now);
+      const fits = (q: SpendQuote) => q.outflow <= left && q.outflow <= v.balance;
       let want = target > shortfall ? target : shortfall;
-      let quote = await this.vault.quote(want);
-      if (quote.outflow > left && want !== shortfall) {
+      let quote = await this.vault.quote(want, {}, fees);
+      if (!fits(quote) && want !== shortfall) {
         want = shortfall;
-        quote = await this.vault.quote(want);
+        quote = await this.vault.quote(want, {}, fees);
       }
-      if (quote.outflow > left) {
+      if (!fits(quote)) {
         throw new Error(
-          `The budget left this period (${left} ${this.unit}) does not cover a refill of ${want} plus its fee (${quote.feeFromVault})`,
+          `A refill of ${want} ${this.unit} plus its fee (${quote.feeFromVault}) exceeds the budget left this period (${left}) or the vault's balance (${v.balance})`,
         );
       }
-      if (!ada && float.lovelace < reserve + quote.floatLovelace) {
-        throw new Error(
-          `The float needs ${reserve + quote.floatLovelace} lovelace for the network fee and the fee output; it holds ${float.lovelace}`,
-        );
+      const floatAdaNeeded = refillFee + (ada ? 0n : quote.floatLovelace + reserve);
+      if (float.lovelace < floatAdaNeeded) {
+        throw new Error(`The float holds ${float.lovelace} lovelace; the refill and payment need ${floatAdaNeeded} for network fees and the fee output`);
       }
-      refill = await this.requestRefill(want);
+      refill = await this.requestRefill(want, fees);
       if (refill.status === "needs-cosign") return { status: "needs-cosign", pending: refill.pending };
       await wait(refill.txHash);
     } else if (!ada && float.lovelace < reserve) {
@@ -222,61 +241,136 @@ function quantityIn(value: { coins: bigint; assets?: Map<string, bigint> }, unit
   return unit === "lovelace" ? value.coins : (value.assets?.get(unit) ?? 0n);
 }
 
+/** Inputs in the ledger's order: by transaction id, then index. */
+function sortedInputs(inputs: { txId: string; index: number }[]) {
+  return [...inputs].sort((a, b) => (a.txId === b.txId ? a.index - b.index : a.txId < b.txId ? -1 : 1));
+}
+
 /**
- * Check a pending refill against the transaction the owner is asked to sign:
- * its hash, that it spends this vault's current output and nothing else of
- * the vault's, that the vault loses exactly the advertised amount plus fee of
- * the budget asset, that every output goes to the recipient, the float, the
- * treasury or back to the vault, that it mints nothing and moves no stake,
- * that it names the owner as a signer, and that it is valid only until the
- * advertised time, which has not passed. Returns the problems found; an empty
- * list means the transaction is the refill it claims to be.
+ * A wallet datum's permissions: every spender and its value except this
+ * rule's own state, which a Spend updates, plus the depositors. A Spend must
+ * leave these unchanged.
+ */
+function permissionsOf(datumCbor: string | undefined, ruleHash: string): string {
+  if (!datumCbor) return "";
+  type Json = { fields?: Json[]; map?: { k: Json; v: Json }[]; bytes?: string };
+  const json = deserializeDatum<Json>(datumCbor);
+  const spenders = (json.fields?.[0]?.map ?? []).map((p) => [p.k.bytes, p.k.bytes === ruleHash ? "state" : p.v]);
+  return JSON.stringify({ spenders, depositors: json.fields?.[1] }, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+}
+
+/**
+ * Check a pending refill against the transaction the owner is asked to sign,
+ * so that a signature approves that one refill and nothing else:
+ * - its hash, vault, budget unit, and a live validity window no longer than
+ *   the request's;
+ * - every input, collateral included, is the vault's current output or the
+ *   agent's float; the vault is spent with the wallet's Spend action and
+ *   continues at its address with its NFT and its permissions unchanged;
+ * - the vault loses exactly the amount plus the fee; one output pays the
+ *   recipient exactly the amount; one tagged output pays the treasury exactly
+ *   the fee; every other output goes to the float;
+ * - it carries the agent's signature, names exactly the agent and the owner
+ *   as signers, is for this network, mints nothing, carries no certificate,
+ *   vote or proposal, and withdraws only zero from the vault's own scripts.
+ * Returns the problems found; an empty list means the transaction is the
+ * refill it claims to be.
  */
 export async function verifyPending(vault: Vault, pending: PendingCosign, now: number): Promise<string[]> {
   const problems: string[] = [];
   const tx = core.deserializeTx(pending.partialTx);
   const body = (tx.body() as CoreTxBody).toCore();
+  const inlineDatums = tx.body().outputs().map((o) => o.datum()?.asInlineData()?.toCbor());
   const d = vault.deployment;
   const unit = unitOf(d.budget);
+  const provider = vault.input.provider;
+  const net = networkConfig(vault.input.network);
 
   if (tx.getId() !== pending.txHash || pending.id !== pending.txHash) problems.push("the transaction hash does not match the request");
   if (pending.vault !== d.name) problems.push(`the request names vault ${pending.vault}, not ${d.name}`);
   if (pending.unit !== unit) problems.push("the request's budget unit is not this vault's");
-  if (now >= pending.validUntil) problems.push("the request has expired");
+
+  // Validity: live now, and no longer than the request says.
+  const slots = net.slotConfig;
+  const toMs = (slot: number) => slots.zeroTime + (slot - slots.zeroSlot) * slots.slotLength;
+  const from = body.validityInterval?.invalidBefore;
+  const until = body.validityInterval?.invalidHereafter;
+  if (until === undefined) problems.push("it has no end of validity");
+  else {
+    if (toMs(Number(until)) > pending.validUntil) problems.push("it stays valid longer than the request says");
+    if (toMs(Number(until)) <= now || now >= pending.validUntil) problems.push("it has expired");
+  }
+  if (from !== undefined && toMs(Number(from)) > now) problems.push("it is not valid yet");
+
+  // Network.
+  if (body.networkId !== undefined && Number(body.networkId) !== net.networkId) problems.push("it is for another network");
+  const prefix = net.networkId === 0 ? "addr_test1" : "addr1";
+  for (const o of body.outputs) if (!o.address.startsWith(prefix)) problems.push(`it pays ${o.address}, on another network`);
 
   const v = await vault.read();
   if (!v) {
     problems.push("the vault is closed or not created");
     return problems;
   }
-  const spendsVault = body.inputs.some((i) => i.txId === v.utxo.input.txHash && i.index === v.utxo.input.outputIndex);
-  if (!spendsVault) problems.push("it does not spend the vault's current output");
-
   const fee = (await vault.protocol.read()).current;
-  const allowed = new Set([pending.to, d.float, fee.treasury, vault.address]);
-  for (const out of body.outputs) {
-    if (!allowed.has(out.address)) problems.push(`it pays ${out.address}, which the request does not name`);
+
+  // Inputs and collateral: the vault's current output, else the float's.
+  const isVaultInput = (i: { txId: string; index: number }) => i.txId === v.utxo.input.txHash && i.index === v.utxo.input.outputIndex;
+  if (!body.inputs.some(isVaultInput)) problems.push("it does not spend the vault's current output");
+  for (const i of [...body.inputs, ...(body.collaterals ?? [])]) {
+    if (isVaultInput(i)) continue;
+    const found = (await provider.fetchUTxOs(i.txId, i.index)).find((u) => u.input.outputIndex === i.index);
+    if (!found) problems.push(`input ${i.txId}#${i.index} was not found`);
+    else if (found.output.address !== d.float) problems.push(`it spends ${found.output.address}'s funds, not only the float's`);
   }
+
+  // The vault's action: Spend (constructor 0, no fields) on its input.
+  const vaultIndex = sortedInputs(body.inputs).findIndex(isVaultInput);
+  const redeemers = tx.witnessSet().redeemers()?.values() ?? [];
+  const vaultRedeemer = redeemers.find((r) => Number(r.tag()) === 0 && Number(r.index()) === vaultIndex);
+  if (!vaultRedeemer || vaultRedeemer.data().toCbor() !== "d87980") problems.push("it does not spend the vault with the Spend action");
+
+  // Continuation: one output at the vault, with its NFT and permissions.
   const vaultOut = body.outputs.filter((o) => o.address === vault.address);
+  const cont = vaultOut[0];
+  if (vaultOut.length !== 1 || !cont || (cont.value.assets?.get(vault.nftUnit as never) ?? 0n) !== 1n) {
+    problems.push("the vault does not continue with its NFT");
+  } else {
+    if (permissionsOf(inlineDatums[body.outputs.indexOf(cont)], vault.ruleHash) !== permissionsOf(v.utxo.output.plutusData, vault.ruleHash)) {
+      problems.push("it changes the vault's permissions");
+    }
+  }
+
+  // Amounts.
   const vaultIn = BigInt(v.utxo.output.amount.find((a) => a.unit === unit)?.quantity ?? "0");
-  const left = vaultOut.reduce((s, o) => s + quantityIn(o.value, unit), 0n);
+  const left = cont ? quantityIn(cont.value, unit) : 0n;
   const expected = BigInt(pending.amount) + BigInt(pending.fee);
   if (vaultIn - left !== expected) problems.push(`the vault loses ${vaultIn - left} ${unit}, not the ${expected} requested`);
-  const paid = body.outputs.filter((o) => o.address === pending.to).reduce((s, o) => s + quantityIn(o.value, unit), 0n);
-  if (paid < BigInt(pending.amount)) problems.push(`it pays ${paid} ${unit} to the recipient, not ${pending.amount}`);
-  if (!body.outputs.some((o) => o.address === fee.treasury)) problems.push("it has no fee output to the treasury");
+  const tag = `581c${vault.walletHash}`;
+  const feeOuts = body.outputs.filter((o, i) => o.address === fee.treasury && inlineDatums[i] === tag);
+  if (feeOuts.length !== 1 || quantityIn(feeOuts[0]!.value, unit) !== BigInt(pending.fee)) problems.push(`it does not pay the treasury exactly the ${pending.fee} ${unit} fee in one tagged output`);
+  const payouts = body.outputs.filter((o) => o.address === pending.to && quantityIn(o.value, unit) === BigInt(pending.amount));
+  if (payouts.length === 0) problems.push(`it has no output paying ${pending.to} exactly ${pending.amount} ${unit}`);
+  for (const o of body.outputs) {
+    if (o === cont || feeOuts.includes(o) || o === payouts[0] || o.address === d.float) continue;
+    problems.push(`it pays ${o.address}, which the request does not name`);
+  }
 
+  // Signers, minting, stake and governance.
+  const signed = await signedKeyHashes(pending.partialTx);
+  if (!signed.includes(d.agent)) problems.push("it does not carry the agent's signature");
+  const required = [...(body.requiredExtraSignatures ?? [])].map(String).sort();
+  if (JSON.stringify(required) !== JSON.stringify([d.agent, d.owner].sort())) problems.push("it does not name exactly the agent and the owner as signers");
   if (body.mint && body.mint.size > 0) problems.push("it mints or burns tokens");
   if (body.certificates && body.certificates.length > 0) problems.push("it carries certificates");
-  if ((body.withdrawals ?? []).some((w) => w.quantity !== 0n)) problems.push("it withdraws rewards");
-  if (!(body.requiredExtraSignatures ?? []).includes(d.owner as never)) problems.push("it does not ask for the owner's signature");
-
-  const until = body.validityInterval?.invalidHereafter;
-  const slotConfig = networkConfig(vault.input.network).slotConfig;
-  if (until === undefined) problems.push("it has no end of validity");
-  else {
-    const untilMs = slotConfig.zeroTime + (Number(until) - slotConfig.zeroSlot) * slotConfig.slotLength;
-    if (untilMs > pending.validUntil) problems.push("it stays valid longer than the request says");
+  if (body.votingProcedures && body.votingProcedures.length > 0) problems.push("it votes");
+  if (body.proposalProcedures && body.proposalProcedures.length > 0) problems.push("it makes a governance proposal");
+  const s = vault.scripts;
+  const own = new Set(
+    [s.rule, s.allowList, s.feeCap].map((x) => serializeRewardAddress(resolveScriptHash(x.code, x.version), true, net.networkId)),
+  );
+  for (const w of body.withdrawals ?? []) {
+    if (!own.has(w.stakeAddress) || w.quantity !== 0n) problems.push(`it withdraws from ${w.stakeAddress}`);
   }
   return problems;
 }
