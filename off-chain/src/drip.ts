@@ -13,7 +13,7 @@ import {
   claimParts,
   lockParts,
   registerWithdrawalScript,
-  vestedQuantity,
+  requiredRemainder,
   vestingScript,
   vestingScriptAddress,
   walletDepositParts,
@@ -29,10 +29,19 @@ import { chainTime, type ChainInput, VAULT_TOKEN_NAME, type Vault, vaultDatum } 
 // forwarder only approves a claim whose released ADA all lands in the vault.
 // ADA vaults only. Browser-safe, like vault.ts.
 
-/** A vesting lock whose beneficiary is a vault's forwarder. */
+/**
+ * The least ADA a partial claim leaves in the lock's continuation: the
+ * library's default, passed to it explicitly so the quote below uses the same
+ * number. A remainder below it is padded up to it, which releases less.
+ */
+export const DRIP_MIN_CONTINUATION = 1_500_000n;
+
+/** A vesting lock whose beneficiary is a vault's forwarder, in the one shape the drip supports. */
 export type DripLock = {
   utxo: UTxO;
   datum: VestingDatum;
+  /** Lovelace scheduled in all. */
+  total: bigint;
   /** Lovelace still locked. */
   locked: bigint;
 };
@@ -47,11 +56,12 @@ type PlutusJson = {
 
 function credentialOf(json: PlutusJson | undefined): VestingDatum["beneficiary"] | null {
   const hash = json?.fields?.[0]?.bytes;
-  if (hash === undefined) return null;
-  return Number(json?.constructor) === 1 ? { kind: "script", hash } : { kind: "key", hash };
+  const kind = json?.constructor === undefined ? null : Number(json.constructor);
+  if (hash === undefined || (kind !== 0 && kind !== 1)) return null;
+  return kind === 1 ? { kind: "script", hash } : { kind: "key", hash };
 }
 
-/** A vesting datum from its CBOR, or null when the bytes are not one. */
+/** A vesting datum from its CBOR, or null when the bytes are not a complete one. */
 export function decodeVestingDatum(cbor: string): VestingDatum | null {
   try {
     const json = deserializeDatum<PlutusJson>(cbor);
@@ -61,14 +71,17 @@ export function decodeVestingDatum(cbor: string): VestingDatum | null {
     if (!b || !l || !vesting?.list || start?.int === undefined || end?.int === undefined || recovery?.int === undefined) {
       return null;
     }
+    const assets = vesting.list.map((a) => {
+      const [policy, name, total] = a.fields ?? [];
+      return policy?.bytes === undefined || name?.bytes === undefined || total?.int === undefined
+        ? null
+        : { policyId: policy.bytes, assetName: name.bytes, total: BigInt(total.int) };
+    });
+    if (assets.some((a) => a === null)) return null;
     return {
       beneficiary: b,
       locker: l,
-      vesting: vesting.list.map((a) => ({
-        policyId: a.fields?.[0]?.bytes ?? "",
-        assetName: a.fields?.[1]?.bytes ?? "",
-        total: BigInt(a.fields?.[2]?.int ?? 0),
-      })),
+      vesting: assets as VestingDatum["vesting"],
       startTime: Number(start.int),
       endTime: Number(end.int),
       recoveryTime: Number(recovery.int),
@@ -78,12 +91,82 @@ export function decodeVestingDatum(cbor: string): VestingDatum | null {
   }
 }
 
-/** Lovelace of a lock that has vested by `now` but is still locked. */
-export function claimable(lock: DripLock, now: number): bigint {
-  const ada = lock.datum.vesting.find((a) => a.policyId === "" && a.assetName === "");
-  if (!ada || now <= lock.datum.startTime) return 0n;
-  const remainder = ada.total - vestedQuantity(ada.total, lock.datum.startTime, lock.datum.endTime, now);
-  return lock.locked > remainder ? lock.locked - remainder : 0n;
+/**
+ * The lock `u` as the drip supports it, or null: an inline vesting datum
+ * naming `forwarder`, one ADA entry and nothing else scheduled, a valid
+ * schedule, and only ADA held. Anyone can send an output to the public
+ * vesting address, so an entry that fails any of these is skipped rather than
+ * allowed to block a usable lock or distort the totals.
+ */
+export function dripLockOf(u: UTxO, forwarder: string): DripLock | null {
+  const datum = u.output.plutusData ? decodeVestingDatum(u.output.plutusData) : null;
+  if (datum?.beneficiary.kind !== "script" || datum.beneficiary.hash !== forwarder) return null;
+  const [ada, ...rest] = datum.vesting;
+  if (!ada || rest.length > 0 || ada.policyId !== "" || ada.assetName !== "" || ada.total <= 0n) return null;
+  if (!(datum.startTime < datum.endTime && datum.endTime < datum.recoveryTime)) return null;
+  if (u.output.amount.some((a) => a.unit !== "lovelace")) return null;
+  const locked = BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+  if (locked <= 0n) return null;
+  // As for the vault output: an inline datum makes the hash redundant, and
+  // Yaci can report one Mesh then refuses to spend.
+  return { utxo: { ...u, output: { ...u.output, dataHash: undefined } }, datum, total: ada.total, locked };
+}
+
+/**
+ * Lovelace a claim of `lock` at `now` actually releases: what is locked less
+ * what the claim's continuation keeps, the scheduled remainder padded up to
+ * DRIP_MIN_CONTINUATION, or nothing once fully vested.
+ */
+export function releasable(lock: DripLock, now: number): bigint {
+  if (now <= lock.datum.startTime) return 0n;
+  const remainder = requiredRemainder(lock.datum, now).find((a) => a.policyId === "" && a.assetName === "")?.total ?? 0n;
+  const kept = remainder > 0n ? (remainder < DRIP_MIN_CONTINUATION ? DRIP_MIN_CONTINUATION : remainder) : 0n;
+  return lock.locked > kept ? lock.locked - kept : 0n;
+}
+
+/**
+ * The figures of a vault's active locks at `now`, as the CLI and the console
+ * show them. A fully claimed lock leaves no output, so these cover the locks
+ * still open, not the drip's whole history.
+ */
+export type DripSummary = {
+  locks: number;
+  /** Lovelace scheduled in the active locks. */
+  total: bigint;
+  /** Lovelace those locks have already released into the vault. */
+  forwarded: bigint;
+  /** Vested and releasable now, over all active locks. */
+  ready: bigint;
+  /** What one crank moves now: the most any one lock releases (a crank claims one lock). */
+  nextCrank: bigint;
+  /** Locked and not releasable yet. */
+  waiting: bigint;
+  /** The last active lock's end. */
+  lastEnd: number;
+};
+
+export function dripSummary(locks: DripLock[], now: number): DripSummary {
+  let total = 0n;
+  let forwarded = 0n;
+  let ready = 0n;
+  let nextCrank = 0n;
+  let waiting = 0n;
+  let lastEnd = 0;
+  for (const l of locks) {
+    const r = releasable(l, now);
+    total += l.total;
+    forwarded += l.total > l.locked ? l.total - l.locked : 0n;
+    ready += r;
+    waiting += l.locked - r;
+    if (r > nextCrank) nextCrank = r;
+    if (l.datum.endTime > lastEnd) lastEnd = l.datum.endTime;
+  }
+  return { locks: locks.length, total, forwarded, ready, nextCrank, waiting, lastEnd };
+}
+
+/** Every UTxO at the public vesting address: read once and shared by every vault's drip. */
+export async function vestingUtxos(input: ChainInput, networkId: 0 | 1): Promise<UTxO[]> {
+  return input.provider.fetchAddressUTxOs(vestingScriptAddress(networkId));
 }
 
 export class Drip {
@@ -125,9 +208,13 @@ export class Drip {
   /**
    * Lock `lovelace` to vest linearly into the vault from `startTime` to
    * `endTime`. The locker (a key hash, usually the treasury's) may take back
-   * what is left after `recoveryTime`, for example once the vault is closed.
+   * what is left after `recoveryTime`. Refused for a closed vault: no crank
+   * could move the lock's ADA until that recovery time.
    */
   async lock(payer: TxWallet, lovelace: bigint, startTime: number, endTime: number, recoveryTime: number, locker: string): Promise<BuiltTx> {
+    if (!(await this.vault.read())) {
+      throw new Error(`Vault ${this.vault.deployment.name} is closed: a drip lock could not reach it`);
+    }
     const datum: VestingDatum = {
       beneficiary: { kind: "script", hash: this.hash },
       locker: { kind: "key", hash: locker },
@@ -139,39 +226,37 @@ export class Drip {
     return this.builder().build(lockParts({ datum, networkId: this.vault.networkId }), { payer });
   }
 
-  /** The vesting locks naming this vault's forwarder. */
-  async locks(): Promise<DripLock[]> {
-    const utxos = await this.input.provider.fetchAddressUTxOs(vestingScriptAddress(this.vault.networkId));
+  /** The supported vesting locks naming this vault's forwarder; pass `utxos` to reuse one read of the vesting address. */
+  async locks(utxos?: UTxO[]): Promise<DripLock[]> {
+    const all = utxos ?? (await vestingUtxos(this.input, this.vault.networkId));
     const hash = this.hash;
-    const found: DripLock[] = [];
-    for (const u of utxos) {
-      const datum = u.output.plutusData ? decodeVestingDatum(u.output.plutusData) : null;
-      if (datum?.beneficiary.kind !== "script" || datum.beneficiary.hash !== hash) continue;
-      const locked = BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
-      // As for the vault output: an inline datum makes the hash redundant, and
-      // Yaci can report one Mesh then refuses to spend.
-      found.push({ utxo: { ...u, output: { ...u.output, dataHash: undefined } }, datum, locked });
-    }
-    return found;
+    return all.map((u) => dripLockOf(u, hash)).filter((l): l is DripLock => l !== null);
   }
 
   /**
-   * Claim the vested part of the lock with the most to claim and deposit all
-   * of it into the vault. Anyone may send it; `payer` pays the network fee.
-   * `opts.deposit` overrides the amount deposited, to build attacks in tests.
+   * Claim the lock that releases the most now and deposit exactly what it
+   * releases into the vault, so the sender pays only the network fee. Anyone
+   * may send it. `opts.deposit` overrides the amount, to build attacks in tests.
    */
   async crank(payer: TxWallet, opts: { deposit?: bigint } = {}): Promise<{ built: BuiltTx; amount: bigint; lock: DripLock }> {
     const validFrom = await chainTime(this.input.provider);
-    const ranked = (await this.locks())
-      .map((lock) => ({ lock, amount: claimable(lock, validFrom) }))
-      .sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0));
-    const best = ranked[0];
-    if (!best || best.amount === 0n) throw new Error(`Nothing has vested yet for ${this.vault.deployment.name}`);
+    let best: { lock: DripLock; amount: bigint } | undefined;
+    for (const lock of await this.locks()) {
+      const amount = releasable(lock, validFrom);
+      if (amount > (best?.amount ?? 0n)) best = { lock, amount };
+    }
+    if (!best) throw new Error(`Nothing is releasable yet for ${this.vault.deployment.name}`);
     const v = await this.vault.read();
     if (!v) throw new Error(`Vault ${this.vault.deployment.name} not found: a closed vault takes no drip`);
     const built = await this.builder().build(
       [
-        ...claimParts({ vestingUtxo: best.lock.utxo, datum: best.lock.datum, validFrom, authorizer: { scriptCbor: this.script.code } }),
+        ...claimParts({
+          vestingUtxo: best.lock.utxo,
+          datum: best.lock.datum,
+          validFrom,
+          authorizer: { scriptCbor: this.script.code },
+          minUtxoLovelace: DRIP_MIN_CONTINUATION,
+        }),
         ...walletDepositParts({
           script: this.vault.walletScript,
           walletUtxo: v.utxo,

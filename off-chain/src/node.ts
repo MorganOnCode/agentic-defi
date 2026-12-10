@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { config as loadDotenv } from "dotenv";
@@ -13,7 +13,7 @@ import {
 } from "@meshsdk/core";
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
-import { isPendingId, type PendingCosign } from "./agent.js";
+import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
 import { demeterUrl } from "./providers.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
@@ -302,6 +302,22 @@ export function queueWriter(d: DeploymentRecord): (p: PendingCosign) => Promise<
     mkdirSync(pendingDir(d), { recursive: true });
     writeFileSync(pendingPath(d, p.id), `${JSON.stringify(p, null, 2)}\n`);
   };
+}
+
+/** Every request file in the deployment's co-sign queue, each checked on its own (see queueRow). */
+export function readPendingQueue(d: DeploymentRecord): QueueRow[] {
+  const dir = pendingDir(d);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".json") && isPendingId(f.slice(0, -5)))
+    .map((f) => {
+      const id = f.slice(0, -5);
+      try {
+        return queueRow(id, readFileSync(`${dir}/${f}`, "utf-8"));
+      } catch (err) {
+        return { id, problem: `unreadable (${(err as Error).message})` };
+      }
+    });
 }
 
 /** Agent keys stay in this git-ignored file, one mnemonic per vault name. */

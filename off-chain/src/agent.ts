@@ -54,6 +54,31 @@ export function isPendingId(id: string): boolean {
   return /^[0-9a-f]{64}$/.test(id);
 }
 
+/**
+ * One file of the co-sign queue, read on its own. `request` is set only when
+ * the file parses, names its own transaction (file name, id and hash agree)
+ * and has well-formed amounts and expiry; otherwise `problem` says why, and
+ * `vault` names the vault when the file says which.
+ */
+export type QueueRow = { id: string; request?: PendingCosign; problem?: string; vault?: string };
+
+export function queueRow(id: string, text: string): QueueRow {
+  let p: Partial<PendingCosign>;
+  try {
+    p = JSON.parse(text) as Partial<PendingCosign>;
+  } catch (err) {
+    return { id, problem: `unreadable (${(err as Error).message})` };
+  }
+  if (p === null || typeof p !== "object") return { id, problem: "not a request" };
+  const vault = typeof p.vault === "string" ? p.vault : undefined;
+  if (p.id !== id || p.txHash !== id) return { id, vault, problem: "names another transaction inside" };
+  if (!vault || typeof p.amount !== "string" || !/^[0-9]+$/.test(p.amount) || typeof p.fee !== "string" || !/^[0-9]+$/.test(p.fee)) {
+    return { id, vault, problem: "malformed amounts" };
+  }
+  if (typeof p.validUntil !== "number" || !Number.isFinite(p.validUntil)) return { id, vault, problem: "malformed expiry" };
+  return { id, request: p as PendingCosign, vault };
+}
+
 export type AgentStatus = {
   vault: string;
   /** The budget asset's unit. */

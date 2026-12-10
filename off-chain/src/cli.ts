@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluationError, type ScriptFailure, TxBuilder } from "@meshsdk/core";
 
-import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
+import { AgentClient, cosignAndSubmit, floatHoldings, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { claimable, Drip } from "./drip.js";
+import { Drip, dripSummary, releasable } from "./drip.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
@@ -17,9 +17,9 @@ import {
   loadDeployment,
   loadEnv,
   newMnemonic,
-  pendingDir,
   pendingPath,
   queueWriter,
+  readPendingQueue,
   type NodeEnv,
   resolveNetwork,
   updateDeployment,
@@ -410,28 +410,20 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
 
   async pending(c) {
     const d = record(c);
-    const dir = pendingDir(d);
-    const ids = existsSync(dir)
-      ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter(isPendingId)
-      : [];
-    if (ids.length === 0) return console.log("No refills waiting for a co-sign.");
+    const rows = readPendingQueue(d);
+    if (rows.length === 0) return console.log("No refills waiting for a co-sign.");
     const now = await chainTime(c.provider);
     // Each row is listed by its file name, the id `cosign` takes; a file that
     // cannot be read, or names another transaction, is marked on its own row.
-    for (const id of ids) {
-      try {
-        const p = JSON.parse(readFileSync(`${dir}/${id}.json`, "utf-8")) as PendingCosign;
-        if (p.id !== id || p.txHash !== id) {
-          console.log(`  ${id}: names another transaction inside; do not co-sign it`);
-          continue;
-        }
-        const v = d.vaults.find((x) => x.name === p.vault);
-        const amount = v ? showBudget(v, BigInt(p.amount)) : `${p.amount} ${p.unit}`;
-        const state = now >= p.validUntil ? "EXPIRED (the agent must ask again)" : `valid until ${new Date(p.validUntil).toISOString()}`;
-        console.log(`  ${id}: ${p.vault} refill ${amount} plus fee ${p.fee}, ${state}`);
-      } catch (err) {
-        console.log(`  ${id}: unreadable (${(err as Error).message}); do not co-sign it`);
+    for (const { id, request: p, problem } of rows) {
+      if (!p) {
+        console.log(`  ${id}: ${problem}; do not co-sign it`);
+        continue;
       }
+      const v = d.vaults.find((x) => x.name === p.vault);
+      const amount = v ? showBudget(v, BigInt(p.amount)) : `${p.amount} ${p.unit}`;
+      const state = now >= p.validUntil ? "EXPIRED (the agent must ask again)" : `valid until ${new Date(p.validUntil).toISOString()}`;
+      console.log(`  ${id}: ${p.vault} refill ${amount} plus fee ${p.fee}, ${state}`);
     }
   },
 
@@ -496,18 +488,22 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     logTx(d, `drip cranked ${ada(amount)} into ${name}`, await send(c, built, vault.address));
   },
 
-  /** drip-status <name>: each lock's total, what is claimable now and what is still locked. */
+  /** drip-status <name>: the vault's active drip locks, the same figures as the console's drip panel. */
   async "drip-status"(c, [name]) {
     if (!name) throw new Error("usage: drip-status <name>");
     const drip = new Drip(c.input, vaultOf(c, record(c), name));
     const now = await chainTime(c.provider);
     const locks = await drip.locks();
-    if (locks.length === 0) return console.log(`No drip lock names ${name}'s forwarder (${drip.hash}).`);
+    if (locks.length === 0) return console.log(`No active drip lock names ${name}'s forwarder (${drip.hash}).`);
+    const s = dripSummary(locks, now);
+    console.log(
+      `Active locks: ${s.locks}, ${ada(s.total)} scheduled; ${ada(s.forwarded)} already forwarded from them.\n` +
+        `Vested and ready: ${ada(s.ready)} (the next crank moves ${ada(s.nextCrank)}); not yet releasable: ${ada(s.waiting)}, until ${new Date(s.lastEnd).toISOString()}.`,
+    );
     for (const l of locks) {
-      const total = l.datum.vesting.find((a) => a.policyId === "")?.total ?? 0n;
       console.log(
-        `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(total)} from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
-          `forwarded ${ada(total - l.locked)}, claimable now ${ada(claimable(l, now))}, still locked ${ada(l.locked)}`,
+        `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(l.total)} from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
+          `still locked ${ada(l.locked)}, releasable now ${ada(releasable(l, now))}`,
       );
     }
   },
