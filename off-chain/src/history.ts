@@ -190,12 +190,15 @@ export async function vaultHistory(vault: Vault, treasury: string): Promise<Vaul
       const read = await readTx(provider, tx.hash);
       // The NFT output this link spent, and what it held.
       let before: bigint | undefined;
+      let creation = false;
       if (!read) {
         gaps.push(`transaction ${tx.hash} could not be read in full: its amounts and signers are unknown`);
       } else if (!prev) {
         // The first link must be the creation, which spends the seed.
         if (!read.inputs.some((i) => `${i.txHash}#${i.index}` === seed)) {
           gaps.push(`the first transaction read, ${tx.hash}, is not the vault's creation: earlier history is missing`);
+        } else {
+          creation = true;
         }
       } else if (read.inputs.some((i) => `${i.txHash}#${i.index}` === prev!.ref)) {
         before = prev.held;
@@ -212,7 +215,8 @@ export async function vaultHistory(vault: Vault, treasury: string): Promise<Vaul
       }
       prev = { ref: `${after.input.txHash}#${after.input.outputIndex}`, held: now };
       const feeOut = outputs.find((u) => u.output.address === treasury && u.output.plutusData === tag);
-      if (!feeOut) continue;
+      // The creation spends no vault output, so it is never an agent spend.
+      if (!feeOut || creation) continue;
       const outflow = before === undefined ? undefined : before - now;
       // A tagged output beside a deposit or a limits change is not an agent spend.
       if (outflow !== undefined && outflow <= 0n) continue;
