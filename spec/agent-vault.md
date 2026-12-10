@@ -171,8 +171,11 @@ vault's **drip forwarder**, a withdraw-0 script parameterised by the vault's
 wallet script hash, its NFT name and the vesting script hash. Anyone may claim
 the vested part (the crank). The forwarder approves a claim only when:
 
-- what leaves locks naming it, net of their continuations at the vesting
-  address, is ADA only (ADA vaults only); and
+- what leaves the locks naming it is ADA only (ADA vaults only), where only an
+  output with the address and datum of a lock spent in the same transaction
+  counts as kept back; any other output naming the forwarder counts as
+  released, so a cranker cannot relock the release under terms they control;
+  and
 - the one output holding the vault's NFT is at the vault's own address and
   holds at least that much more ADA than the vault input did.
 

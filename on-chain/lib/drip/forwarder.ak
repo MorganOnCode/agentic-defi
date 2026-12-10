@@ -19,8 +19,8 @@ pub type Drip {
   vesting: ByteArray,
 }
 
-/// Whether `o` is a vesting lock (or a lock's continuation) whose beneficiary
-/// is the forwarder `own`. A datum that is not a vesting datum names no one.
+/// Whether `o` is a vesting lock whose beneficiary is the forwarder `own`. A
+/// datum that is not a vesting datum names no one.
 pub fn names(o: Output, drip: Drip, own: ByteArray) -> Bool {
   o.address.payment_credential == Script(drip.vesting) && when o.datum is {
     InlineDatum(d) ->
@@ -51,12 +51,22 @@ fn vault_output(outputs: List<Output>, drip: Drip) -> Output {
 /// A claim the forwarder approves: what leaves the locks naming it is ADA
 /// only, and the vault's NFT-bearing output, at the vault's own address, gains
 /// at least all of it.
+///
+/// Only an output with the address and datum of a lock spent here counts as
+/// kept back: it stays under that lock's own terms (beneficiary, locker and
+/// schedule). An output naming the forwarder under any other terms, such as a
+/// locker the cranker controls, counts as released, so its ADA must reach the
+/// vault too.
 pub fn forwards_all(tx: Transaction, drip: Drip, own: ByteArray) -> Bool {
   let spent = list.map(tx.inputs, fn(i) { i.output })
-  let released = assets.merge(
-    total(list.filter(spent, names(_, drip, own))),
-    assets.negate(total(list.filter(tx.outputs, names(_, drip, own)))),
+  let locks = list.filter(spent, names(_, drip, own))
+  let kept = list.filter(
+    tx.outputs,
+    fn(o) {
+      list.any(locks, fn(l) { l.address == o.address && l.datum == o.datum })
+    },
   )
+  let released = assets.merge(total(locks), assets.negate(total(kept)))
   let before = vault_output(spent, drip)
   let after = vault_output(tx.outputs, drip)
   and {

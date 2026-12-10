@@ -1,6 +1,7 @@
-//// Tests for the vesting drip's forwarder (HACK-9 change 6): a full release
-//// into the vault, a claim that diverts part of it, a vault left unspent, a
-//// vault output without its NFT, a lock releasing a token, and unregistering.
+//// Tests for the vesting drip's forwarder: a full release into the vault, a
+//// claim that diverts part of it or relocks it under other terms, a vault left
+//// unspent, a vault output without its NFT, a lock releasing a token, and
+//// unregistering.
 
 use cardano/address.{
   Script, VerificationKey, from_script, from_verification_key,
@@ -219,5 +220,42 @@ test unregistering_is_refused() {
     Void,
     UnregisterCredential { credential: Script(own), refund: Never },
     placeholder,
+  )
+}
+
+test relocking_the_release_under_the_crankers_terms_is_refused() {
+  // The required 18 ADA continuation stays, but the 2 ADA released go to a new
+  // lock naming the forwarder with the cranker as locker, who could cancel it
+  // and keep it. The vault gains nothing.
+  let relock = Output {
+    ..at_vesting(assets.from_lovelace(2 * ada)),
+    datum: InlineDatum(
+      VestingDatum { ..lock_datum(), locker: VerificationKey(cranker) },
+    ),
+  }
+  !forwards(
+    crank(
+      [
+        at_vesting(assets.from_lovelace(18 * ada)),
+        relock,
+        vault_out(100 * ada),
+        to_cranker(5 * ada - 200_000),
+      ],
+    ),
+  )
+}
+
+test splitting_a_continuation_under_the_same_terms_releases_nothing() {
+  // Two outputs under the spent lock's own terms keep all 20 ADA locked for
+  // the vault; nothing is released, so the vault need not gain anything.
+  forwards(
+    crank(
+      [
+        at_vesting(assets.from_lovelace(18 * ada)),
+        at_vesting(assets.from_lovelace(2 * ada)),
+        vault_out(100 * ada),
+        to_cranker(5 * ada - 200_000),
+      ],
+    ),
   )
 }
