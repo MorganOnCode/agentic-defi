@@ -24,7 +24,7 @@ test: _offchain _install
 # Only this agent's key reaches the server, through the environment; a
 # separate short process reads it from the agent key file.
 serve name: build
-    @cd ../off-chain && env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}})" node ../mcp/dist/main.js {{quote(name)}}
+    @cd ../off-chain && unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC && AGENT_MNEMONIC=$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}}) && export AGENT_MNEMONIC && exec node ../mcp/dist/main.js {{quote(name)}}
 
 clean:
     @rm -rf node_modules dist

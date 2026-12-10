@@ -51,7 +51,14 @@ for _ in $(seq 1 30); do
 done
 [ "$payto" = "$seller" ] || { echo "✗ the server on port 4402 is not the demo seller for $seller" | tee -a "$out"; exit 1; }
 echo "\$ just demo-agent agent-1 3" | tee -a "$out"
-env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="$seller" AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' agent-1)" npx tsx src/demo/agent.ts agent-1 3 http://127.0.0.1:4402/quote 2>&1 | tee -a "$out"
+# The key goes into the agent's environment by shell assignment, never into
+# any program's arguments, where other processes could read it.
+(
+  unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC
+  AGENT_MNEMONIC=$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' agent-1)
+  export AGENT_MNEMONIC SELLER_ADDRESS="$seller"
+  exec npx tsx src/demo/agent.ts agent-1 3 http://127.0.0.1:4402/quote
+) 2>&1 | tee -a "$out"
 
 # The rules refusing: over the budget left.
 cli try agent-1 100

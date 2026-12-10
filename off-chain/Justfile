@@ -119,8 +119,9 @@ demo-seller: _ready
     env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}" npx tsx src/demo/seller.ts
 
 # The agent gets its own key and the seller's address, and no other key.
+# The key is assigned in the shell, never put in a program's arguments.
 demo-agent name calls="3" url="http://localhost:4402/quote": _ready
-    env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC SELLER_ADDRESS="${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}" AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}})" npx tsx src/demo/agent.ts {{quote(name)}} {{calls}} {{url}}
+    unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC; SELLER_ADDRESS="${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)}"; AGENT_MNEMONIC=$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}}) && export SELLER_ADDRESS AGENT_MNEMONIC && exec npx tsx src/demo/agent.ts {{quote(name)}} {{calls}} {{url}}
 
 clean:
     @rm -rf node_modules dist
