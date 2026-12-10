@@ -425,6 +425,26 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
         [agentA.wallet],
       );
 
+      // The budget resets each period (plan devnet step 5): vault F spends in
+      // one minute-long period, then again in the next, and the second spend
+      // is counted alone, not added to the first.
+      const vaultF = f.vault;
+      const feeF = max(1_000_000n, taggedMin(vaultF.walletHash, 1_000_000n));
+      await submit(provider, await vaultF.spend(agentA.wallet, 1n * ADA));
+      const f1 = (await vaultF.read())!.state;
+      expect(f1.accSpend).toBe(1n * ADA + feeF);
+      await poll(() => chainTime(provider), (time) => time >= f1.period + 1_000, 120, 1000);
+      await submit(provider, await vaultF.spend(agentA.wallet, 1n * ADA));
+      const f2 = (await vaultF.read())!.state;
+      expect(f2.period).toBeGreaterThan(f1.period);
+      expect(f2.accSpend).toBe(1n * ADA + feeF);
+
+      // A payee off the allow-list: vault A pays an address it does not list.
+      // The fee and every other check are right, so the library's allow-list
+      // is what refuses it.
+      const stranger = await fundedAccount(provider, ["1"]);
+      await refused("payee off the allow-list", [attackA], attackSpend(attackA, agentA.wallet, 1n * ADA, { to: stranger.address }), [agentA.wallet]);
+
       // Wrong agent key: agent B signs and pays for vault A, with the change
       // going to vault A's float so the allow-list is not what refuses it.
       const partsWrongKey = async () =>
