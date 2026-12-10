@@ -1,6 +1,6 @@
-// The MCP server's three tools (the project plan's thin MCP adapter, through
-// which an agent checks its budget, requests a refill and pays) driven by an
-// MCP client against a vault on a Yaci devnet. Runs only when INDEXER_URL
+// The MCP server's four tools, through which an agent checks its budget,
+// requests a refill, pays and sees its refills waiting for the owner, driven
+// by an MCP client against a vault on a Yaci devnet. Runs only when INDEXER_URL
 // names a devnet (just test-integration sets it); skips otherwise.
 
 import { existsSync } from "node:fs";
@@ -11,6 +11,7 @@ import { deserializeAddress, type YaciProvider } from "@meshsdk/core";
 import {
   ADA_BUDGET,
   AgentClient,
+  queueRow,
   chainTime,
   feeConfigToData,
   fleetConfigData,
@@ -111,7 +112,15 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
     const server = vaultServer(
       new AgentClient(vault, agent.wallet, { onCosign: async (p) => void queued.push(p) }),
       onChain,
-      async () => queued,
+      async () => [
+        ...queued.map((p) => queueRow(p.id, JSON.stringify(p))),
+        // Beside this vault's own requests: another vault's valid request, a
+        // file of this vault's that names another transaction, and one that
+        // does not parse. Only the first kind of this vault's is listed.
+        ...queued.map((p) => queueRow("cd".repeat(32), JSON.stringify({ ...p, vault: "another-vault", id: "cd".repeat(32), txHash: "cd".repeat(32) }))),
+        ...queued.map((p) => queueRow("ee".repeat(32), JSON.stringify(p))),
+        queueRow("ff".repeat(32), "{ not json"),
+      ],
     );
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
@@ -152,12 +161,19 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
     expect(queued.map((p) => p.id)).toEqual([big.body.pendingId]);
     expect((await vault.read())!.utxo.input).toEqual(vaultBefore);
 
-    // The agent can see its refill waiting for the owner (HACK-9 change 5).
+    // The agent sees its own refill waiting for the owner, under its file's
+    // id; files it cannot trust are listed apart, another vault's not at all.
     const waiting = await call("vault_pending");
     expect(waiting.isError).toBe(false);
-    expect(waiting.body).toEqual([
-      expect.objectContaining({ pendingId: big.body.pendingId, amount: "25000000", unit: "lovelace", to: agent.address, expired: false }),
-    ]);
+    expect(waiting.body).toEqual({
+      pending: [
+        expect.objectContaining({ pendingId: big.body.pendingId, amount: "25000000", unit: "lovelace", to: agent.address, expired: false }),
+      ],
+      unusable: [
+        { file: "ee".repeat(32), problem: "names another transaction inside" },
+        { file: "ff".repeat(32), problem: expect.stringMatching(/^unreadable/) },
+      ],
+    });
 
     // A purchase whose refill passes the budget left is refused, and nothing moves.
     const over = await call("vault_pay", { to: seller.address, amount: (60n * ADA).toString() });
