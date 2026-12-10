@@ -196,6 +196,14 @@ function replaceFile(path: string, content: string, mode = 0o600): void {
     closeSync(fd);
   }
   renameSync(tmp, path);
+  // The rename lives in the directory: sync it too, or a power loss can
+  // bring back the old name's contents after the save reported success.
+  const dir = openSync(dirname(path) || ".", "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
 }
 
 function saveDeployment(d: DeploymentRecord): void {
