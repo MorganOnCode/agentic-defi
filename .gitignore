@@ -31,3 +31,5 @@ Thumbs.db
 # Build artifacts of the on-chain component (just build writes them)
 blueprint/plutus.json
 on-chain/plutus.json
+devnet/logs/
+devnet/yaci-cli.history

@@ -98,7 +98,9 @@ teardown() {
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
   if [ "$status" -ne 0 ]; then
     echo "Recent devnet log:"
-    tail -n 80 "$LOG" 2>/dev/null || true
+    # Drop any line naming key material: the devkit can print the keys of
+    # the wallets it generates, and this output ends up in CI logs.
+    tail -n 80 "$LOG" 2>/dev/null | grep -v -i -E 'skey|signing ?key|private|mnemonic|xprv|cborhex' || true
   fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
