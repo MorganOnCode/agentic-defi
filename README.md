@@ -132,6 +132,7 @@ from a paid API:
 
 ```bash
 cd off-chain
+just fund-protocol 20                    # the owner pays the protocol wallet's launch costs
 just protocol-init 50 1000000 86400000   # fee 0.5%, 1 ADA floor, 24 h change delay
 just fleet-init
 just vault-create agent-1 50 24 20 7 200 <seller address>
@@ -145,6 +146,14 @@ just vault-limits agent-1 30 10 14       # owner lowers the budget to 30 ADA a d
 just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
 ```
+
+`just demo-preprod <transcript>` runs this whole path in one go, adds a
+co-signed refill, an expired key, a freeze and a closed vault, and keeps every
+command's output in the transcript. It runs only on preprod or a local devnet,
+refuses to start over an existing deployment, and pins the connection it
+checked first: if `.env` changes mid-run, the next command stops instead of
+acting on another chain. The demo agent and seller get no operator key; the
+agent's own key reaches it through its environment, never its arguments.
 
 ### Give an AI agent its vault over MCP
 
@@ -214,3 +223,20 @@ A new protocol version is a new rule script that owners opt into.
 
 A hackathon entry, on preprod only. Not audited. The ContractsLibrary is a
 preview release whose script hashes may change between 0.x versions.
+
+Known limits of the demo tooling, none of which the chain relies on:
+
+- The demo seller is a local stand-in for a paid API, listening on 127.0.0.1
+  only. It checks each payment on chain, and a payment counts once, for
+  whoever shows its hash first; it does not tie a payment to the request it
+  was made for, as a real seller would.
+- The demo script checks that the server on its port quotes the configured
+  seller address, not that it is the process the script started.
+- The demo agent exits normally when it skips a call or stops early (a refill
+  waiting for the co-sign, an invoice it will not pay); count the purchases
+  from its transaction hashes and the seller's receipts, not the script's
+  last line.
+- The pinned connection names the network and provider kind (for example
+  "preprod via Koios public API"), not a particular API key.
+- On a plain Yaci devnet the trail's "who signed" is "unknown": Yaci serves no
+  transaction bytes to read the key witnesses from.
