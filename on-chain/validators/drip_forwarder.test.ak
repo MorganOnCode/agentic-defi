@@ -1,7 +1,7 @@
 //// Tests for the vesting drip's forwarder: a full release into the vault, a
 //// claim that diverts part of it or relocks it under other terms, a vault left
-//// unspent, a vault output without its NFT, a lock releasing a token, and
-//// unregistering.
+//// unspent, a vault output without its NFT, a lock releasing a token,
+//// unregistering, and two locks claimed together under different terms.
 
 use cardano/address.{
   Script, VerificationKey, from_script, from_verification_key,
@@ -258,4 +258,59 @@ test splitting_a_continuation_under_the_same_terms_releases_nothing() {
       ],
     ),
   )
+}
+
+/// The cranker's own lock for the forwarder: 2 ADA under the cranker as
+/// locker, who can recover it once its recovery time passes.
+fn crankers_lock(lovelace: Int) -> Output {
+  Output {
+    ..at_vesting(assets.from_lovelace(lovelace)),
+    datum: InlineDatum(
+      VestingDatum { ..lock_datum(), locker: VerificationKey(cranker) },
+    ),
+  }
+}
+
+test a_release_absorbed_by_another_locks_terms_is_refused() {
+  // The honest lock releases 2 ADA; the cranker's own lock, spent alongside,
+  // continues with 2 ADA more than it held. Netted together nothing leaves the
+  // locks, but the vault gains nothing and the cranker can later recover the
+  // 2 ADA as that lock's locker.
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [
+      input(at_vesting(assets.from_lovelace(20 * ada)), 0),
+      input(crankers_lock(2 * ada), 3),
+      input(vault_out(100 * ada), 1),
+      input(to_cranker(5 * ada), 2),
+    ],
+    outputs: [
+      at_vesting(assets.from_lovelace(18 * ada)),
+      crankers_lock(4 * ada),
+      vault_out(100 * ada),
+      to_cranker(5 * ada - 200_000),
+    ],
+  }
+  !forwards(tx)
+}
+
+test two_locks_released_together_into_the_vault() {
+  // Both locks release in one claim (2 ADA and 1 ADA) and the vault gains the
+  // 3 ADA they release between them.
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [
+      input(at_vesting(assets.from_lovelace(20 * ada)), 0),
+      input(crankers_lock(2 * ada), 3),
+      input(vault_out(100 * ada), 1),
+      input(to_cranker(5 * ada), 2),
+    ],
+    outputs: [
+      at_vesting(assets.from_lovelace(18 * ada)),
+      crankers_lock(1 * ada),
+      vault_out(103 * ada),
+      to_cranker(5 * ada - 200_000),
+    ],
+  }
+  forwards(tx)
 }
