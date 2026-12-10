@@ -1,13 +1,13 @@
 import "./globals";
 import "./style.css";
 
-import { BlockfrostProvider, KoiosProvider, type IFetcher } from "@meshsdk/core";
+import { BlockfrostProvider, KoiosProvider, type IFetcher, type UTxO } from "@meshsdk/core";
 import {
   budgetLeft,
   chainTime,
-  claimable,
   contextOf,
   Drip,
+  dripSummary,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -20,6 +20,7 @@ import {
   type PendingCosign,
   periodEnd,
   ProtocolFee,
+  vestingUtxos,
   trailCsv,
   trailFileName,
   trailRows,
@@ -105,7 +106,13 @@ function trailDownload(name: string, history: VaultHistory): HTMLElement {
   );
 }
 
-async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, history: VaultHistory): Promise<HTMLElement> {
+async function agentCard(
+  d: DeploymentRecord,
+  v: VaultDeployment,
+  now: number,
+  history: VaultHistory,
+  vesting: Promise<UTxO[]>,
+): Promise<HTMLElement> {
   const spends = history.spends;
   const vault = new Vault(input, v, contextOf(d));
   const state = await vault.read();
@@ -161,65 +168,63 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, h
   }
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
   card.append(h("h4", {}, "Recent spends"), list, trailDownload(v.name, history));
-  if (unit === "lovelace") card.append(await dripSection(vault, now));
+  if (unit === "lovelace") card.append(dripSection(vault, now, vesting));
   return card;
 }
 
 /**
- * The vault's vesting drip: what its locks have forwarded, what has vested
- * and can move now, and what is still locked, with a button that moves it.
- * Any connected wallet may crank; it pays only the network fee.
+ * The vault's vesting drip, from its active locks: what they have forwarded,
+ * what is ready now and what the next crank moves (a crank claims one lock),
+ * and what is not releasable yet. Filled in once the shared read of the
+ * vesting address returns, so it never holds up the rest of the page; any
+ * connected wallet may crank, paying only the network fee.
  */
-async function dripSection(vault: Vault, now: number): Promise<HTMLElement> {
-  const box = h("div", { class: "drip" }, h("h4", {}, "Vesting drip"));
-  try {
-    const locks = await new Drip(input, vault).locks();
-    if (locks.length === 0) {
-      box.append(h("p", { class: "muted" }, "No drip lock feeds this vault (just drip-lock in off-chain/)."));
-      return box;
-    }
-    let total = 0n;
-    let locked = 0n;
-    let ready = 0n;
-    for (const l of locks) {
-      total += l.datum.vesting.find((a) => a.policyId === "")?.total ?? 0n;
-      locked += l.locked;
-      ready += claimable(l, now);
-    }
-    const end = Math.max(...locks.map((l) => l.datum.endTime));
-    box.append(
-      h(
-        "dl",
-        {},
-        h("dt", {}, "Forwarded"),
-        h("dd", {}, `${ada(total - locked)} of ${ada(total)}`),
-        h("dt", {}, "Vested, not yet moved"),
-        h("dd", { class: ready > 0n ? "strong" : "" }, ada(ready)),
-        h("dt", {}, "Still locked"),
-        h("dd", {}, `${ada(locked)} until ${when(end)}`),
-      ),
-    );
-    const button = h("button", { type: "button" }, "Move what has vested into the vault");
-    if (ready === 0n) button.setAttribute("disabled", "");
-    button.addEventListener("click", async () => {
-      if (!wallet) return say("Connect a wallet first: any wallet may move a drip; it pays the network fee.");
-      button.setAttribute("disabled", "");
-      try {
-        const { built, amount } = await new Drip(input, vault).crank(wallet.api);
-        say("Sign the drip in your wallet…");
-        await built.sign();
-        await built.submit();
-        say(`Moved ${ada(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
-      } catch (err) {
-        say(`Failed: ${(err as Error).message}`);
-        button.removeAttribute("disabled");
+function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLElement {
+  const box = h("div", { class: "drip" }, h("h4", {}, "Vesting drip"), h("p", { class: "muted" }, "Reading the drip…"));
+  void (async () => {
+    try {
+      const drip = new Drip(input, vault);
+      const locks = await drip.locks(await vesting);
+      if (locks.length === 0) {
+        box.replaceChildren(h("h4", {}, "Vesting drip"), h("p", { class: "muted" }, "No active drip lock feeds this vault (just drip-lock in off-chain/)."));
+        return;
       }
-    });
-    box.append(button);
-  } catch (err) {
-    // One unreadable drip must not hide the vault's other figures.
-    box.append(h("p", { class: "bad" }, `The drip could not be read: ${(err as Error).message}`));
-  }
+      const s = dripSummary(locks, now);
+      const button = h("button", { type: "button" }, `Move ${ada(s.nextCrank)} into the vault`);
+      if (s.nextCrank === 0n) button.setAttribute("disabled", "");
+      button.addEventListener("click", async () => {
+        if (!wallet) return say("Connect a wallet first: any wallet may move a drip; it pays the network fee.");
+        button.setAttribute("disabled", "");
+        try {
+          const { built, amount } = await drip.crank(wallet.api);
+          say("Sign the drip in your wallet…");
+          await built.sign();
+          await built.submit();
+          say(`Moved ${ada(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
+        } catch (err) {
+          say(`Failed: ${(err as Error).message}`);
+          button.removeAttribute("disabled");
+        }
+      });
+      box.replaceChildren(
+        h("h4", {}, `Vesting drip: ${s.locks} active lock${s.locks === 1 ? "" : "s"}`),
+        h(
+          "dl",
+          {},
+          h("dt", {}, "Forwarded from them"),
+          h("dd", {}, `${ada(s.forwarded)} of ${ada(s.total)}`),
+          h("dt", {}, "Ready to move"),
+          h("dd", { class: s.ready > 0n ? "strong" : "" }, s.locks > 1 ? `${ada(s.ready)} (${ada(s.nextCrank)} in the next move)` : ada(s.ready)),
+          h("dt", {}, "Not yet releasable"),
+          h("dd", {}, `${ada(s.waiting)}, vesting until ${when(s.lastEnd)}`),
+        ),
+        button,
+      );
+    } catch (err) {
+      // One unreadable drip must not hide the vault's other figures.
+      box.replaceChildren(h("h4", {}, "Vesting drip"), h("p", { class: "bad" }, `The drip could not be read: ${(err as Error).message}`));
+    }
+  })();
   return box;
 }
 
@@ -399,11 +404,15 @@ async function render(): Promise<void> {
       d.vaults.map(async (v) => [v.name, await vaultHistory(new Vault(input, v, contextOf(d)), d.protocol.treasury)] as const),
     ),
   );
+  // One read of the public vesting address per refresh, shared by every
+  // card's drip panel and awaited by none of the panels above.
+  const vesting = vestingUtxos(input, network === "mainnet" ? 1 : 0);
+  vesting.catch(() => {});
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
     feesPanel(d, historyByVault),
     pendingPanel(d, now),
-    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!)),
+    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!, vesting)),
   ]);
   app.replaceChildren(
     h(
