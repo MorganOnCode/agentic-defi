@@ -22,7 +22,9 @@ and none holds a key.
 
 It is built first for DAO and team treasuries whose agents spend the treasury's
 money: the treasury keeps the owner key, sets each agent's budget, and gets a
-disbursement trail of every spend. Agent operators running their own agents are
+disbursement trail of every payment out of each vault (a refill names the
+agent's float; what the agent then buys from the float is its own small hot
+balance, outside the trail). Agent operators running their own agents are
 a second market for the same vault. The alternatives are a hot wallet refilled
 by hand, or a service that holds the key and applies limits off-chain.
 
@@ -100,9 +102,12 @@ just frontend                            # the treasury console against preprod
 `just frontend` reads `CARDANO_NETWORK` from `.env` (preprod) and a provider
 key from `.env.local`: copy [`.env.example`](.env.example) and set
 `DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID`, or leave both empty to use
-Koios's public API. Each vault's card has a button that downloads its spend
-trail as CSV. Owner
-actions in the console (freeze, co-sign) use a CIP-30 browser wallet.
+Koios's public API. The key is handed only to the console the local dev
+server serves; a production build embeds no key and reads Koios's public API.
+Each vault's card, closed vaults included, has a button that downloads
+its disbursement trail as CSV, with a note when the reading could not be
+checked as complete. Owner actions in the console (freeze, co-sign) use a
+CIP-30 browser wallet.
 
 On a machine where port 3001 is taken, set `YACI_NODE_PORT` (for example
 `YACI_NODE_PORT=4011 just test`) to move the devnet node.
@@ -124,7 +129,7 @@ just refill agent-1 10                   # the agent refills its float
 just demo-seller &                       # a paid data API answering HTTP 402
 just demo-agent agent-1 3                # the research agent buys three calls, refilling itself
 just try agent-1 100                     # shows the rule refusing an over-budget refill
-just trail agent-1                       # the treasury's disbursement trail, as CSV and JSON
+just trail agent-1                       # every payment out of the vault, as CSV and JSON
 just vault-limits agent-1 30 10 14       # owner lowers the budget to 30 ADA a day, co-sign above 10, new 14-day key
 just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
