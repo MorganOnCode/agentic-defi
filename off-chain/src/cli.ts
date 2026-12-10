@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError, type ScriptFailure } from "@meshsdk/core";
 
@@ -285,7 +286,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const vault = vaultOf(c, d, name);
     const history = await vaultHistory(vault, d.protocol.treasury);
-    const rows = trailRows(name, history.spends);
+    const rows = trailRows(name, history);
     const out = dir ?? `trails/${deploymentName(c.env)}`;
     const file = `${out}/${trailFileName(name)}`;
     mkdirSync(out, { recursive: true });
@@ -464,6 +465,47 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   },
 };
 
+/** Commands that never write the deployment record, the agent keys or the co-sign queue. */
+const READ_ONLY = new Set(["wallets", "status", "pending", "trail", "try"]);
+
+const LOCK_FILE = "../deployments/.cli.lock";
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Hold one lock for the whole run of a writing command. Every writer loads the
+ * record, waits on chain for minutes, then saves the whole file back, so two
+ * overlapping runs would otherwise drop the first one's vault, key or
+ * transaction log. A lock left by a process that has died is taken over.
+ */
+function takeLock(cmd: string): () => void {
+  mkdirSync(dirname(LOCK_FILE), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(LOCK_FILE, `${process.pid} ${cmd}\n`, { flag: "wx" });
+      const onExit = () => rmSync(LOCK_FILE, { force: true });
+      process.once("exit", onExit);
+      return () => {
+        process.off("exit", onExit);
+        onExit();
+      };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const [pid, holder] = readFileSync(LOCK_FILE, "utf-8").trim().split(" ");
+      if (processAlive(Number(pid))) throw new Error(`Another command (${holder}, process ${pid}) is changing the deployment; run this once it finishes`);
+      rmSync(LOCK_FILE, { force: true });
+    }
+  }
+  throw new Error(`Could not take ${LOCK_FILE}`);
+}
+
 async function main(): Promise<void> {
   const [cmd = "status", ...args] = process.argv.slice(2);
   const run = commands[cmd];
@@ -471,7 +513,12 @@ async function main(): Promise<void> {
     console.log(`Commands: ${Object.keys(commands).join(", ")}`);
     process.exit(1);
   }
-  await run(await context(), args);
+  const release = READ_ONLY.has(cmd) ? () => {} : takeLock(cmd);
+  try {
+    await run(await context(), args);
+  } finally {
+    release();
+  }
 }
 
 main().catch((err) => {
