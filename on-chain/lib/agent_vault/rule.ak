@@ -191,9 +191,9 @@ fn is_budget(policy: PolicyId, name: AssetName, rule: AgentRule) -> Bool {
 }
 
 /// Only the budget asset is limited, so an agent spend may not take anything
-/// else from the vault: not ADA from a token-budget vault (the fee floor and
-/// the outputs' minimum ADA come from the agent's float) and not other tokens
-/// deposited into any vault.
+/// else from the vault: not ADA from a token-budget vault (the fee is paid in
+/// the token, and the outputs' minimum ADA comes from the agent's float) and
+/// not other tokens deposited into any vault.
 pub fn others_kept(input: Assets, output: Assets, rule: AgentRule) -> Bool {
   list.all(
     assets.flatten(input),

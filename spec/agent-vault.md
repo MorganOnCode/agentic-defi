@@ -29,9 +29,12 @@ one own script, the **agent rule**, which every vault runs on every spend.
 - **Fleet Settings**: a ContractsLibrary Settings instance (untyped variant)
   whose `current` value is the wallet's `WalletConfig { members, threshold }`.
   All of an owner's vaults read it. `members` lists the fleet's agent keys;
-  `threshold` is 1 while the fleet runs.
+  `threshold` is 1 while the fleet runs, including at launch before any agent
+  is enrolled; a freeze sets it to at least 2 and above the member count.
 - **Protocol Settings**: a second Settings instance, governed by the protocol,
-  whose `current` value is `FeeConfig { treasury, rate_bps, floor }`. Its
+  whose `current` value is `FeeConfig { treasury, rate_bps, floor,
+  token_floors }`: `floor` is in lovelace for ADA vaults, and `token_floors`
+  lists `TokenFloor { policy, name, floor }` entries for token vaults. Its
   `apply_delay` is a parameter of that Settings script.
 - **Treasury**: the address in `FeeConfig.treasury`.
 
@@ -99,8 +102,9 @@ On the library's `lovelace_spending_period_limit` pattern, for any one asset:
   must be exactly `{ period, spent so far + outflow }`.
 - Only the budget asset is limited, so an agent spend may not lower the
   vault's holding of any other asset: not the ADA of a token-budget vault (the
-  fee floor and each output's minimum ADA come from the agent's float) and not
-  any other token deposited into any vault.
+  fee is paid in the token, and the minimum ADA of the fee and payout outputs
+  comes from the agent's float) and not any other token deposited into any
+  vault.
 
 ### Rule 3: owner co-sign
 
@@ -132,7 +136,10 @@ treasury receives at least that much per refill whatever the config says.
 ## Fleet freeze
 
 The owner proposes, then applies, a fleet Settings value whose `threshold` is
-higher than the number of members. From the next spend on, every vault's
+higher than the number of members, and at least 2 so that a fleet with no
+agents yet (threshold 1) is told apart from a frozen one. The client refuses to
+change members while the fleet is frozen; only an unfreeze ends it. From the
+next spend on, every vault's
 M-of-N floor fails, so no agent can spend. The owner can still close any vault:
 `Close` checks only the admin. Unfreezing sets `threshold` back to 1.
 
