@@ -1,4 +1,4 @@
-import { type AgentClient, type PayResult, type RefillResult } from "agentic-defi-off-chain";
+import { type AgentClient, chainTime, type PayResult, type PendingCosign, type RefillResult } from "agentic-defi-off-chain";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -41,8 +41,13 @@ function payView(r: PayResult) {
 /**
  * An MCP server over one agent client. `wait` resolves once a transaction is
  * on chain; `vault_pay` waits for a refill before paying from the float.
+ * `pending` reads the owner's co-sign queue, the one `onCosign` writes to.
  */
-export function vaultServer(client: AgentClient, wait: (txHash: string) => Promise<void>): McpServer {
+export function vaultServer(
+  client: AgentClient,
+  wait: (txHash: string) => Promise<void>,
+  pending: () => Promise<PendingCosign[]>,
+): McpServer {
   const server = new McpServer({ name: "agent-vault", version: "0.0.0" });
   const d = client.vault.deployment;
 
@@ -90,6 +95,32 @@ export function vaultServer(client: AgentClient, wait: (txHash: string) => Promi
       inputSchema: { to: z.string().min(1).describe("The seller's address on this network"), amount: units },
     },
     async ({ to, amount }) => guarded(async () => payView(await client.pay(to, BigInt(amount), wait))),
+  );
+
+  server.registerTool(
+    "vault_pending",
+    {
+      title: "List refills waiting for the owner",
+      description:
+        `The refills of vault ${d.name} waiting for the owner's co-sign: each one's id, amount, protocol fee and ` +
+        "the time it stays valid until. An expired one is never sent; ask again with vault_refill.",
+      inputSchema: {},
+    },
+    async () =>
+      guarded(async () => {
+        const now = await chainTime(client.vault.input.provider);
+        return (await pending())
+          .filter((p) => p.vault === d.name)
+          .map((p) => ({
+            pendingId: p.id,
+            amount: p.amount,
+            protocolFee: p.fee,
+            unit: p.unit,
+            to: p.to,
+            validUntil: new Date(p.validUntil).toISOString(),
+            expired: now >= p.validUntil,
+          }));
+      }),
   );
 
   return server;

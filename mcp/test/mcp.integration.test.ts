@@ -108,7 +108,11 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
     await send(await vault.create(owner.wallet, [{ unit: "lovelace", quantity: (100n * ADA).toString() }]));
 
     const queued: PendingCosign[] = [];
-    const server = vaultServer(new AgentClient(vault, agent.wallet, { onCosign: async (p) => void queued.push(p) }), onChain);
+    const server = vaultServer(
+      new AgentClient(vault, agent.wallet, { onCosign: async (p) => void queued.push(p) }),
+      onChain,
+      async () => queued,
+    );
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
     const mcp = new Client({ name: "devnet-test", version: "0.0.0" });
@@ -118,7 +122,7 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
       return { body: JSON.parse(r.content[0]!.text) as Record<string, unknown>, isError: r.isError === true };
     };
 
-    expect((await mcp.listTools()).tools.map((t) => t.name).sort()).toEqual(["vault_budget", "vault_pay", "vault_refill"]);
+    expect((await mcp.listTools()).tools.map((t) => t.name).sort()).toEqual(["vault_budget", "vault_pay", "vault_pending", "vault_refill"]);
 
     const start = await call("vault_budget");
     expect(start.isError).toBe(false);
@@ -147,6 +151,13 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
     expect(big.body).toMatchObject({ status: "needs-cosign" });
     expect(queued.map((p) => p.id)).toEqual([big.body.pendingId]);
     expect((await vault.read())!.utxo.input).toEqual(vaultBefore);
+
+    // The agent can see its refill waiting for the owner (HACK-9 change 5).
+    const waiting = await call("vault_pending");
+    expect(waiting.isError).toBe(false);
+    expect(waiting.body).toEqual([
+      expect.objectContaining({ pendingId: big.body.pendingId, amount: "25000000", unit: "lovelace", to: agent.address, expired: false }),
+    ]);
 
     // A purchase whose refill passes the budget left is refused, and nothing moves.
     const over = await call("vault_pay", { to: seller.address, amount: (60n * ADA).toString() });

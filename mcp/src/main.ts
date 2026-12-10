@@ -5,11 +5,14 @@ import {
   deploymentName,
   loadDeployment,
   loadEnv,
+  pendingDir,
   queueWriter,
   resolveNetwork,
   waitForTx,
   walletFromMnemonic,
 } from "agentic-defi-off-chain/node";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import type { PendingCosign } from "agentic-defi-off-chain";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { vaultServer } from "./server.js";
@@ -43,4 +46,19 @@ if (!mnemonic) {
 }
 const vault = new Vault({ provider, network }, v, contextOf(d));
 const client = new AgentClient(vault, await walletFromMnemonic(provider, env.networkId, mnemonic), { onCosign: queueWriter(d) });
-await vaultServer(client, (h) => waitForTx(provider, h)).connect(new StdioServerTransport());
+// The queue the operator commands and the console read; a malformed file is
+// skipped here, as the owner's pending command shows it.
+const readQueue = async (): Promise<PendingCosign[]> => {
+  const dir = pendingDir(d);
+  if (!existsSync(dir)) return [];
+  const found: PendingCosign[] = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    try {
+      found.push(JSON.parse(readFileSync(`${dir}/${f}`, "utf-8")) as PendingCosign);
+    } catch {
+      // unreadable: not listed
+    }
+  }
+  return found;
+};
+await vaultServer(client, (h) => waitForTx(provider, h), readQueue).connect(new StdioServerTransport());
