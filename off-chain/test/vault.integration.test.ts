@@ -304,8 +304,36 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       const swappedProblems = await verifyPending(vaultA, swapped, await chainTime(provider));
       expect(swappedProblems).toContain("it does not spend the vault's current output");
       await expect(cosignAndSubmit(owner.wallet, vaultA, swapped)).rejects.toThrow(/Refusing to co-sign/);
+      // An otherwise valid refill that also spends one of the owner's own
+      // outputs, and a valid request picked under another id: the owner's
+      // wallet must not even be asked to sign either.
+      const signCalls: string[] = [];
+      const watchedOwner = {
+        signTx: async (tx: string, partial?: boolean) => {
+          signCalls.push(tx);
+          return owner.wallet.signTx(tx, partial);
+        },
+        submitTx: (tx: string) => owner.wallet.submitTx(tx),
+      };
+      const plan = await vaultA.spendPlan(40n * ADA);
+      const ownerUtxo = (await provider.fetchAddressUTxOs(owner.address))[0]!;
+      const mixed = await new TxBuilder({ network, provider }).build([...plan.parts, spend.pubKey({ utxo: ownerUtxo })], {
+        payer: agentA.wallet,
+      });
+      await mixed.sign();
+      const mixedPending = { ...pending, id: mixed.txHash, txHash: mixed.txHash, partialTx: mixed.partialTx, validUntil: plan.validUntil };
+      expect(await verifyPending(vaultA, mixedPending, await chainTime(provider))).toContain(
+        `it spends ${owner.address}'s funds, not only the float's`,
+      );
+      await expect(cosignAndSubmit(watchedOwner, vaultA, mixedPending)).rejects.toThrow(/Refusing to co-sign/);
+      await expect(cosignAndSubmit(watchedOwner, vaultA, pending, mixed.txHash)).rejects.toThrow(/is not the transaction/);
+      expect(signCalls).toEqual([]);
       expect((await vaultA.read())!.utxo.input).toEqual(beforeCosign);
-      await waitForHash(provider, await cosignAndSubmit(owner.wallet, vaultA, pending));
+      // The checks above outlast the request's short validity on this young
+      // devnet, so the agent asks again and the owner co-signs at once.
+      const again = await clientA.requestRefill(40n * ADA);
+      expect(again.status).toBe("needs-cosign");
+      await waitForHash(provider, await cosignAndSubmit(owner.wallet, vaultA, queued[1]!));
       const stateA2 = (await vaultA.read())!;
       // 1% of 40 ADA is 0.4 ADA, under the floor again.
       const fee3 = max(1_000_000n, taggedMin(vaultA.walletHash, 1_000_000n));
@@ -622,6 +650,29 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await poll(() => chainTime(provider), (time) => time >= fix.applyAfter, 120, 1000);
       await submit(provider, await protocol.applyFee());
       await submit(provider, await vaultB.spend(agentB.wallet, 1n * ADA));
+
+      // --- the owner changes a vault's limits (spec: Changing limits) --------
+      // The rule instance is swapped in place: same address, NFT and funds, a
+      // 3 ADA budget, and a fresh period count.
+      // The change needs the wallet script by reference, as vault-create leaves it.
+      const pubB = await vaultB.publishReferenceScripts(owner.wallet);
+      await submit(provider, pubB.built);
+      const vaultBRefs = new Vault(input, { ...vaultB.deployment, refs: pubB.refs }, ctx);
+      const bBefore = (await vaultB.read())!;
+      const limited = await vaultBRefs.changeLimits(owner.wallet, { ...vaultBRefs.deployment, maxSpend: 3n * ADA, cosignAbove: 3n * ADA });
+      await submit(provider, limited.built);
+      const vaultB2 = new Vault(input, limited.deployment, ctx);
+      expect(vaultB2.address).toBe(vaultB.address);
+      expect(vaultB2.ruleHash).not.toBe(vaultB.ruleHash);
+      const b2 = (await vaultB2.read())!;
+      expect(b2.lovelace).toBe(bBefore.lovelace);
+      expect(b2.state).toEqual({ period: 0, accSpend: 0n });
+      // 2.5 ADA plus its 1 ADA fee passes the new 3 ADA budget; the owner
+      // signs too, so only the budget can refuse it.
+      const attackB2 = new Vault(attackInput, limited.deployment, ctx);
+      await refused("over the changed budget", [attackB2], attackSpend(attackB2, agentB.wallet, 25n * ADA / 10n), [agentB.wallet, owner.wallet]);
+      await submit(provider, await vaultB2.spend(agentB.wallet, 1n * ADA));
+      expect((await vaultB2.read())!.state.accSpend).toBe(1n * ADA + max(1_000_000n, taggedMin(vaultB2.walletHash, 1_000_000n)));
 
       const measurements = {
         vaultOutputMinLovelace: vaultMinLovelace.toString(),
