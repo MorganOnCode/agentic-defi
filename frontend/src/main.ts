@@ -6,6 +6,7 @@ import {
   budgetLeft,
   chainTime,
   contextOf,
+  demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
   feesByAsset,
@@ -30,19 +31,23 @@ import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPar
 // The operator console: what each agent may still spend and what it could lose,
 // the fleet freeze switch, refills waiting for the owner's co-sign, and the
 // protocol fees the treasury has earned. Reads the chain through the provider
-// key given in the root .env.local (Blockfrost) or Koios's public API.
+// key given in the root .env.local (Demeter or Blockfrost) or Koios's public API.
 
 const env = import.meta.env as Record<string, string | undefined>;
 const network = (env.CARDANO_NETWORK ?? "preprod").trim() as "preprod" | "preview" | "mainnet";
+const demeterKey = (env.DEMETER_API_KEY ?? "").trim();
 const blockfrostKey = (env.BLOCKFROST_PROJECT_ID ?? "").trim();
 const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
 
-const provider = blockfrostKey
+// The same order as the CLI: Demeter, then Blockfrost, then Koios.
+const provider = demeterKey
+  ? new BlockfrostProvider(demeterUrl(network, demeterKey))
+  : blockfrostKey
   ? new BlockfrostProvider(blockfrostKey)
   : // A network name, not a URL (Mesh treats any URL as mainnet); without a
     // key it sends no Authorization header, which the public API accepts.
     new KoiosProvider(network === "mainnet" ? "api" : network, (koiosKey || undefined) as string);
-const providerName = blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
+const providerName = demeterKey ? "Demeter (your key)" : blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
 const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, network };
 
 const explorer = (hash: string) =>
@@ -109,9 +114,10 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, s
   );
   const list = h("ul", { class: "txs" });
   for (const sp of [...spends].reverse().slice(0, 6)) {
-    const to = sp.recipients
-      .map((a) => (a === v.float ? "float" : v.sellers.includes(a) ? `seller ${short(a)}` : short(a)))
-      .join(", ");
+    const to =
+      sp.recipients.length === 0
+        ? "a joint spend"
+        : sp.recipients.map((a) => (a === v.float ? "float" : v.sellers.includes(a) ? `seller ${short(a)}` : short(a))).join(", ");
     list.append(
       h(
         "li",
@@ -178,7 +184,7 @@ async function fleetPanel(d: DeploymentRecord): Promise<HTMLElement> {
       await p.built.submit();
       say(`Proposed (${short(p.built.txHash)}). It applies after ${when(p.applyAfter)}; keep this page open.`);
       while ((await chainTime(provider)) < p.applyAfter) await new Promise((r) => setTimeout(r, 5000));
-      const apply = await fleet.applyPending();
+      const apply = await fleet.applyPending(undefined, p.value);
       say("Sign the change in your wallet…");
       await apply.sign();
       await apply.submit();
@@ -200,48 +206,65 @@ async function fleetPanel(d: DeploymentRecord): Promise<HTMLElement> {
 }
 
 async function pendingPanel(d: DeploymentRecord, now: number): Promise<HTMLElement> {
-  const items = (await (await fetch("/api/pending")).json()) as PendingCosign[];
   const card = h("section", { class: "card" }, h("h2", {}, "Waiting for your co-sign"));
+  let items: { file: string; request?: PendingCosign; error?: string }[];
+  try {
+    items = await (await fetch("/api/pending")).json();
+  } catch (err) {
+    card.append(h("p", { class: "bad" }, `The co-sign queue could not be read: ${(err as Error).message}`));
+    return card;
+  }
   if (items.length === 0) {
     card.append(h("p", { class: "muted" }, "No refill is waiting."));
     return card;
   }
-  for (const p of items) {
-    const v = d.vaults.find((x) => x.name === p.vault);
-    const amount = amountOf(p.unit, BigInt(p.amount));
-    const fee = amountOf(p.unit, BigInt(p.fee));
-    const expired = now >= p.validUntil;
-    const button = h("button", { type: "button" }, expired ? "Expired" : "Check, co-sign and submit");
-    if (expired || !v) button.setAttribute("disabled", "");
-    button.addEventListener("click", async () => {
-      if (!wallet) return say("Connect the owner's wallet first.");
-      if (!v) return;
-      try {
-        // Sign only what the request says: the transaction itself is checked.
-        const problems = await verifyPending(new Vault(input, v, contextOf(d)), p, await chainTime(provider));
-        if (problems.length > 0) return say(`Not signed: ${problems.join("; ")}`);
-        const hash = await signAndSubmitPartial(wallet, p.partialTx, (tx) => provider.submitTx(tx));
-        await fetch(`/api/pending/${p.id}`, { method: "DELETE" });
-        say(`Submitted ${short(hash)}.`);
-      } catch (err) {
-        say(`Failed: ${(err as Error).message}`);
-      }
-    });
-    card.append(
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "span",
-          {},
-          `${p.vault}: refill ${amount} to ${v && p.to === v.float ? "its float" : short(p.to)}, fee ${fee}, ` +
-            (expired ? `expired ${when(p.validUntil)}; the agent must ask again` : `valid until ${when(p.validUntil)}`),
-        ),
-        button,
-      ),
-    );
+  for (const item of items) {
+    try {
+      if (!item.request) throw new Error(item.error ?? "unreadable");
+      card.append(pendingRow(d, item.file, item.request, now));
+    } catch (err) {
+      card.append(
+        h("div", { class: "row" }, h("span", { class: "bad" }, `Request ${short(item.file)} is malformed and cannot be signed: ${(err as Error).message}`)),
+      );
+    }
   }
   return card;
+}
+
+function pendingRow(d: DeploymentRecord, file: string, p: PendingCosign, now: number): HTMLElement {
+  const v = d.vaults.find((x) => x.name === p.vault);
+  const amount = amountOf(p.unit, BigInt(p.amount));
+  const fee = amountOf(p.unit, BigInt(p.fee));
+  const expired = now >= p.validUntil;
+  const button = h("button", { type: "button" }, expired ? "Expired" : "Check, co-sign and submit");
+  if (expired || !v) button.setAttribute("disabled", "");
+  button.addEventListener("click", async () => {
+    if (!wallet) return say("Connect the owner's wallet first.");
+    if (!v) return;
+    try {
+      // Sign only what the request says: the transaction itself is checked.
+      const problems = await verifyPending(new Vault(input, v, contextOf(d)), p, await chainTime(provider));
+      // The request picked is the queue file; it must name the transaction signed.
+      if (file !== p.id || p.id !== p.txHash) problems.push("the request's file does not name its transaction");
+      if (problems.length > 0) return say(`Not signed: ${problems.join("; ")}`);
+      const hash = await signAndSubmitPartial(wallet, p.partialTx, (tx) => provider.submitTx(tx));
+      await fetch(`/api/pending/${file}`, { method: "DELETE" });
+      say(`Submitted ${short(hash)}.`);
+    } catch (err) {
+      say(`Failed: ${(err as Error).message}`);
+    }
+  });
+  return h(
+    "div",
+    { class: "row" },
+    h(
+      "span",
+      {},
+      `${p.vault}: refill ${amount} to ${v && p.to === v.float ? "its float" : short(p.to)}, fee ${fee}, ` +
+        (expired ? `expired ${when(p.validUntil)}; the agent must ask again` : `valid until ${when(p.validUntil)}`),
+    ),
+    button,
+  );
 }
 
 function walletBar(): HTMLElement {

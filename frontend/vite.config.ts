@@ -41,7 +41,16 @@ function localFiles(): Plugin {
           if (!existsSync(pendingDir)) return json(200, []);
           const items = readdirSync(pendingDir)
             .filter((f) => f.endsWith(".json") && pendingId.test(f.slice(0, -5)))
-            .map((f) => JSON.parse(readFileSync(resolve(pendingDir, f), "utf-8")));
+            .map((f) => {
+              // Each request is read on its own: a malformed file is listed as
+              // such, so one bad entry cannot hide the others or the console.
+              const file = f.slice(0, -5);
+              try {
+                return { file, request: JSON.parse(readFileSync(resolve(pendingDir, f), "utf-8")) };
+              } catch (err) {
+                return { file, error: (err as Error).message };
+              }
+            });
           return json(200, items);
         }
         const done = /^\/api\/pending\/([0-9a-f]{64})$/.exec(req.url ?? "");
@@ -57,7 +66,7 @@ function localFiles(): Plugin {
 
 export default defineConfig({
   envDir: root,
-  envPrefix: ["BLOCKFROST_", "KOIOS_", "CARDANO_NETWORK"],
+  envPrefix: ["DEMETER_", "BLOCKFROST_", "KOIOS_", "CARDANO_NETWORK"],
   plugins: [nodePolyfills({
       include: ["buffer", "crypto", "stream", "util", "events", "process"],
       // With globals on, the plugin rewrites imports in the linked ../off-chain

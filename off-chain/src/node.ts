@@ -13,6 +13,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign } from "./agent.js";
+import { demeterUrl } from "./providers.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
 // wallets, and the deployment record on disk. A frontend imports the package
@@ -21,9 +22,6 @@ import { isPendingId, type PendingCosign } from "./agent.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
 
 // How this project reaches the chain, from the shared ../.env (the connection
 // seam) and the git-ignored .env.local. The first that is set wins:
