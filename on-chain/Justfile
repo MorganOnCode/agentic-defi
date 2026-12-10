@@ -1,12 +1,14 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of agentic-defi
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+# Builds the agent rule. The smart wallet, its library spenders and the two
+# Settings instances a vault reads (the protocol fee and the owner's fleet)
+# ship precompiled in @contracts-library/meshjs. Launch and change them from
+# the off-chain component (from the project root):
+#   just -f off-chain/Justfile protocol-init
+#   just -f off-chain/Justfile fleet-init
+#   just -f off-chain/Justfile freeze
+#   just -f off-chain/Justfile unfreeze
 
 build:
     @aiken build

@@ -91,9 +91,10 @@ On the library's `lovelace_spending_period_limit` pattern, for any one asset:
 - Spent so far is `state.acc_spend` when `state.period == period`, else 0.
   Spent so far plus `outflow` must be at most `max_spend`, and the new state
   must be exactly `{ period, spent so far + outflow }`.
-- Token budget: the vault's ADA is not budgeted, so an agent spend may not
-  lower the vault's lovelace. The fee floor and each output's minimum ADA come
-  from the agent's float, not the vault.
+- Only the budget asset is limited, so an agent spend may not lower the
+  vault's holding of any other asset: not the ADA of a token-budget vault (the
+  fee floor and each output's minimum ADA come from the agent's float) and not
+  any other token deposited into any vault.
 
 ### Rule 3: owner co-sign
 
@@ -145,12 +146,14 @@ apply as soon as its proposal window closes.
 1. Only the vault's own agent key, before expiry, can move funds out of the
    vault without the owner.
 2. Per period, the vault pays out at most `max_spend` of the budget asset,
-   fee included. A token-budget vault's ADA never leaves on an agent spend.
+   fee included. No other asset leaves the vault on an agent spend.
 3. A single spend above `cosign_above` needs the owner's signature.
 4. Every agent spend pays the treasury at least what the fee config asks, in an
    output tagged to that vault.
 5. The protocol cannot raise the fee above the ceilings, cannot change it
-   faster than the Settings delay, and cannot move or freeze vault funds.
+   faster than the Settings delay, and cannot move vault funds or stop the
+   owner closing a vault. It can stop agent spends: a missing, malformed or
+   over-ceiling fee config makes every refill fail until it is fixed.
 6. The owner can always close a vault and take all its funds back, whatever
    state the fee config is in.
 
@@ -158,8 +161,11 @@ apply as soon as its proposal window closes.
 
 **The loss limit.** A hijacked agent key takes at most the float plus
 `max_spend` each period, until the key expires or the owner freezes the fleet.
-With a 7-day key, a 10 ADA float and a 50 ADA daily budget, that is at most
-360 ADA in all. Payments to sellers must also be on the allow-list, so a
+With a 7-day key issued at the start of a period, a 10 ADA float and a 50 ADA
+daily budget, that is at most 360 ADA in all. A key issued mid-period touches
+one more period (seven days from noon reach eight daily periods), so the bound
+is 410 ADA; `lossLimit` in the off-chain client counts the periods this way.
+Payments to sellers must also be on the allow-list, so a
 thief can only route vault funds to the float, the treasury or approved
 sellers.
 

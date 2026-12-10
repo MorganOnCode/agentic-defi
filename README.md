@@ -30,7 +30,7 @@ service that holds the key and applies limits off-chain.
 | A hijacked agent takes at most the float plus the budget each period, until the key expires or the owner freezes the fleet | Check every payment on-chain: payments from the float are bounded by the refill rules, not checked one by one |
 | The chain enforces the limits; no service holds the key | Carry an audit or formal verification: neither this code nor the ContractsLibrary preview is audited |
 | The owner can always close the vault and take the funds back | Protect against a stolen owner key, or against quantum attackers: all keys are Ed25519 |
-| The protocol earns a fee on each refill (see the preprod transactions below) | Let the protocol move, freeze or take vault funds |
+| The protocol earns a fee on each refill (see the preprod transactions below) | Let the protocol move or take vault funds, or stop the owner closing a vault. A broken fee config does stop agent refills until it is fixed |
 | The fee can rise only to a ceiling in code (1%, 1 ADA floor) and only after a public delay | |
 
 ## How it works
