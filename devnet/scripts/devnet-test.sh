@@ -108,16 +108,20 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+# YACI_NODE_PORT moves the devnet node off its default port (3001) on a
+# machine where something else already listens there.
+PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
+
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
 # control does it elsewhere (macOS), but dash turns job control off when
 # there is no terminal, as in CI.
 if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup setsid yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
 else
   set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
   set +m
 fi
 DEVNET_PID=$!
