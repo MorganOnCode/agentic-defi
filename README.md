@@ -147,9 +147,10 @@ just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
 ```
 
-`just demo-preprod <transcript>` runs this whole path in one go, adds a
-co-signed refill, an expired key, a freeze and a closed vault, and keeps every
-command's output in the transcript. It runs only on preprod or a local devnet,
+`just demo-preprod <transcript>` runs this whole path in one go with a second
+vault, adds a co-signed refill, an expired key and a freeze, closes the second
+vault rather than agent-1, and keeps every command's output in the transcript
+(the demo seller's own log goes to `off-chain/seller.log`). It runs only on preprod or a local devnet,
 refuses to start over an existing deployment, and pins the connection it
 checked first: if `.env` changes mid-run, the next command stops instead of
 acting on another chain. The demo agent and seller get no operator key; the
