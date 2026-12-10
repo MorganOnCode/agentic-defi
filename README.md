@@ -72,9 +72,14 @@ Owner (admin key) ──funds, sets rules, freezes, closes: no fee──┐
   (treasury, rate, an ADA floor and per-token floors). Each refill pays the
   larger of floor and rate in the vault's own budget asset. A change waits out
   the instance's apply delay, and the rule refuses values above its ceilings.
-- **`agent_rule`** (`on-chain/validators/agent_rule.ak`): the one script this
-  project adds. The fee lives in the same script as the limits because the
-  owner can remove any rule from their own vault: no fee, no limits.
+- **`agent_rule`** (`on-chain/validators/agent_rule.ak`): the script every
+  vault spend runs that this project adds. The fee lives in the same script as
+  the limits because the owner can remove any rule from their own vault: no
+  fee, no limits.
+- **`drip_forwarder`** (`on-chain/validators/drip_forwarder.ak`), optional:
+  the beneficiary of the library's linear vesting locks that feed a vault on a
+  schedule (see "Feed a vault on a schedule" below). It runs only when a lock
+  is claimed and never on a vault spend.
 
 The full specification, invariants and threat model are in
 [`spec/agent-vault.md`](spec/agent-vault.md).
@@ -233,16 +238,17 @@ A new protocol version is a new rule script that owners opt into.
   (`--contracts-library --devnet yaci`); its gift card example has since been
   replaced.
 - [ContractsLibrary](https://github.com/input-output-hk/contracts-library)
-  v0.2.0, Apache-2.0: the smart wallet, Settings, recipient allow-list and fee
-  cap scripts (`contracts-library-aiken` on-chain, `@contracts-library/meshjs`
-  off-chain), unmodified. The agent rule follows the pattern of its
+  v0.2.0, Apache-2.0: the smart wallet, Settings, recipient allow-list, fee
+  cap and linear vesting scripts (`contracts-library-aiken` on-chain,
+  `@contracts-library/meshjs` off-chain), unmodified. The agent rule follows the pattern of its
   `lovelace_spending_period_limit` script.
 - [MeshJS](https://meshjs.dev) 2.0.1, [Aiken](https://aiken-lang.org) stdlib and
   fuzz, [Yaci DevKit](https://devkit.yaci.xyz), [Vite](https://vite.dev), the
   [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk).
-- Everything under `on-chain/lib/agent_vault`, `on-chain/validators/agent_rule*`,
-  `off-chain/src`, `off-chain/test`, `frontend/`, `mcp/` and `spec/agent-vault.md` was
-  written during the hackathon.
+- Everything under `on-chain/lib/agent_vault`, `on-chain/lib/drip`,
+  `on-chain/validators/agent_rule*`, `on-chain/validators/drip_forwarder*`,
+  `off-chain/src`, `off-chain/test`, `frontend/`, `mcp/` and
+  `spec/agent-vault.md` was written during the hackathon.
 
 ## Status
 
