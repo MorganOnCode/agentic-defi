@@ -127,9 +127,9 @@ pub fn budget_quantity(value: Assets, rule: AgentRule) -> Int {
   }
 }
 
-/// The vault's net outflow of the budget asset: what its NFT-bearing input
-/// holds minus what its NFT-bearing outputs hold.
-pub fn net_outflow(self: Transaction, rule: AgentRule) -> Int {
+/// The vault's NFT-bearing value before (inputs) and after (outputs) the
+/// transaction.
+pub fn vault_values(self: Transaction, rule: AgentRule) -> (Assets, Assets) {
   let input = sum_at_credential(
     list.map(self.inputs, fn(input) { input.output }),
     rule.wallet,
@@ -140,7 +140,25 @@ pub fn net_outflow(self: Transaction, rule: AgentRule) -> Int {
     rule.wallet,
     rule.wallet_token_name,
   )
+  (input, output)
+}
+
+/// The vault's net outflow of the budget asset.
+pub fn net_outflow(self: Transaction, rule: AgentRule) -> Int {
+  let (input, output) = vault_values(self, rule)
   budget_quantity(input, rule) - budget_quantity(output, rule)
+}
+
+/// A token-budget vault's ADA is not budgeted, so an agent spend may not take
+/// any of it: the fee floor and the outputs' minimum ADA come from the agent's
+/// own float. An ADA budget already counts every lovelace.
+pub fn ada_kept(self: Transaction, rule: AgentRule) -> Bool {
+  if rule.budget_policy == assets.ada_policy_id {
+    True
+  } else {
+    let (input, output) = vault_values(self, rule)
+    assets.lovelace_of(output) >= assets.lovelace_of(input)
+  }
 }
 
 /// Rate part of the fee on `base`, rounded up so the treasury is never paid
@@ -253,6 +271,7 @@ pub fn validate_spend(
     same_period,
     period >= current.period,
     spent_before + outflow <= rule.max_spend,
+    ada_kept(self, rule),
     next.period == period,
     next.acc_spend == spent_before + outflow,
   }

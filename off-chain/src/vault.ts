@@ -933,7 +933,10 @@ export class Vault {
     ];
 
     const payout: Asset[] = [{ unit, quantity: amount.toString() }];
-    const leaving = mergeAssets(payout, feeOut);
+    // A token vault keeps its ADA: the fee's ADA and the outputs' minimum ADA
+    // come from the agent's float, which pays for the transaction.
+    const fromVault = budget.policyId === "" ? feeOut : feeOut.filter((a) => a.unit !== "lovelace");
+    const leaving = mergeAssets(payout, fromVault);
     const outflow = quantityOf(leaving, unit);
     const period = periodEnd(now, this.deployment.interval);
     const spentBefore = v.state.period === period ? v.state.accSpend : 0n;

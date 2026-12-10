@@ -138,6 +138,8 @@ type Spend {
   payout: Assets,
   /// What the tagged treasury output receives from the vault.
   fee: Assets,
+  /// ADA added to the fee output from the agent's float, not the vault.
+  fee_extra_ada: Int,
   fee_address: Address,
   fee_tag: Data,
   signers: List<VerificationKeyHash>,
@@ -156,6 +158,7 @@ fn ada_spend() -> Spend {
     held: assets.from_lovelace(200 * ada),
     payout: assets.from_lovelace(10 * ada),
     fee: assets.from_lovelace(1_200_000),
+    fee_extra_ada: 0,
     fee_address: treasury(),
     fee_tag: tag(wallet_hash),
     signers: [agent],
@@ -198,7 +201,12 @@ fn to_tx(s: Spend) -> Transaction {
       },
       Output {
         address: s.fee_address,
-        value: s.fee,
+        value: assets.add(
+          s.fee,
+          assets.ada_policy_id,
+          assets.ada_asset_name,
+          s.fee_extra_ada,
+        ),
         datum: InlineDatum(s.fee_tag),
         reference_script: None,
       },
@@ -275,7 +283,24 @@ test large_spend_with_owner_cosign() {
 }
 
 test token_budget_charges_floor_in_ada_and_rate_in_token() {
-  // 40 USDM out; 0.5% is 0.2 USDM; the fee output carries 1.2 ADA and 0.2 USDM.
+  // 10 USDM out; 0.5% is 0.05 USDM. The fee output carries 0.05 USDM from
+  // the vault and its ADA from the agent's float, so the vault keeps its ADA.
+  run(
+    usdm_rule(),
+    Spend {
+      ..ada_spend(),
+      held: assets.from_lovelace(5 * ada)
+        |> assets.add(usdm_policy, usdm_name, 100_000_000),
+      payout: assets.from_asset(usdm_policy, usdm_name, 10_000_000),
+      fee: assets.from_asset(usdm_policy, usdm_name, 50_000),
+      fee_extra_ada: 1_200_000,
+      next: BudgetState { period: t0 / day * day + day, acc_spend: 10_050_000 },
+    },
+  )
+}
+
+test token_budget_vault_ada_cannot_leave() fail {
+  // The same spend, but the fee's ADA comes out of the vault.
   run(
     usdm_rule(),
     Spend {
@@ -458,7 +483,8 @@ test token_fee_without_rate_in_token_rejected() fail {
       held: assets.from_lovelace(5 * ada)
         |> assets.add(usdm_policy, usdm_name, 100_000_000),
       payout: assets.from_asset(usdm_policy, usdm_name, 10_000_000),
-      fee: assets.from_lovelace(1_200_000),
+      fee: assets.zero,
+      fee_extra_ada: 1_200_000,
       next: BudgetState { period: t0 / day * day + day, acc_spend: 10_000_000 },
     },
   )

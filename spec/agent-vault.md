@@ -91,6 +91,9 @@ On the library's `lovelace_spending_period_limit` pattern, for any one asset:
 - Spent so far is `state.acc_spend` when `state.period == period`, else 0.
   Spent so far plus `outflow` must be at most `max_spend`, and the new state
   must be exactly `{ period, spent so far + outflow }`.
+- Token budget: the vault's ADA is not budgeted, so an agent spend may not
+  lower the vault's lovelace. The fee floor and each output's minimum ADA come
+  from the agent's float, not the vault.
 
 ### Rule 3: owner co-sign
 
@@ -142,7 +145,7 @@ apply as soon as its proposal window closes.
 1. Only the vault's own agent key, before expiry, can move funds out of the
    vault without the owner.
 2. Per period, the vault pays out at most `max_spend` of the budget asset,
-   fee included.
+   fee included. A token-budget vault's ADA never leaves on an agent spend.
 3. A single spend above `cosign_above` needs the owner's signature.
 4. Every agent spend pays the treasury at least what the fee config asks, in an
    output tagged to that vault.
