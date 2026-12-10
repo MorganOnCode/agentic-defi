@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-import type { BuiltTx, MeshWallet, NetworkInput } from "@meshsdk/core";
+import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError, type ScriptFailure } from "@meshsdk/core";
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
@@ -27,6 +27,7 @@ import {
 } from "./node.js";
 import {
   ADA_BUDGET,
+  assertFeeConfigValid,
   chainTime,
   budgetLeft,
   type ChainInput,
@@ -167,6 +168,9 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const w = await protocolWallet(c);
     const treasury = treasuryArg ?? (await w.getChangeAddress());
     const fee = { treasury, rateBps: Number(rate), floor: BigInt(floor), tokenFloors: [] };
+    // The same check fee-propose runs: a launch the rule would refuse to read
+    // would stop every refill.
+    assertFeeConfigValid(fee);
     const { built, deployment } = await launchSettingsInstance({
       ...c.input,
       wallet: w,
@@ -386,10 +390,18 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       const built = await vault.spend(await agentWallet(c, name!), toBudget(vault.deployment, amount!), opts);
       console.log(`Accepted by every script (not submitted). Network fee ${ada(built.fee)}.`);
     } catch (err) {
-      const e = err as Error & { code?: string; cause?: unknown };
+      const e = err as Error & { code?: string; cause?: unknown; details?: { failures?: ScriptFailure[] } };
       const detail = [e.message, e.cause instanceof Error ? e.cause.message : String(e.cause ?? "")].join("\n");
-      if (e.code === "EVALUATION_FAILED" && /script|validator|trace|fail/i.test(String(e.cause ?? ""))) {
-        console.log(`Refused by the on-chain rules at ${new Date(now).toISOString()}:\n  ${detail.split("\n").slice(0, 8).join("\n  ")}`);
+      // A refusal is a script that ran and failed, as Mesh reports it; any
+      // other error (no UTxO, a provider fault) means no rule was checked.
+      const failures = ScriptEvaluationError.is(err)
+        ? err.failures
+        : e.code === "EVALUATION_FAILED"
+          ? (e.details?.failures ?? [])
+          : [];
+      if (failures.length > 0) {
+        const lines = failures.map((f) => `${f.tag} ${f.index}: ${f.message} ${f.logs.join(" | ")}`.trim());
+        console.log(`Refused by the on-chain rules at ${new Date(now).toISOString()}:\n  ${lines.slice(0, 8).join("\n  ")}`);
       } else {
         console.log(`Not checked: the transaction could not be built or evaluated (${e.code ?? "error"}), so no rule ran:\n  ${detail.split("\n").slice(0, 4).join("\n  ")}`);
         process.exitCode = 2;

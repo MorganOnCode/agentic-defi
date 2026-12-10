@@ -121,8 +121,9 @@ export type VaultDeployment = {
   /** Largest outflow of one spend without the owner's co-sign. */
   cosignAbove: bigint;
   /**
-   * Highest protocol fee floor a token vault accepts, in its token's units
-   * (absent: none). An ADA vault's floor ceiling is the rule's 1 ADA.
+   * Highest protocol fee floor a token vault accepts, in its token's units;
+   * absent means 0, so any listed floor stops refills. An ADA vault's floor
+   * ceiling is the rule's 1 ADA.
    */
   maxTokenFloor?: bigint;
   /** Addresses the vault may pay besides the float and the treasury. */
@@ -176,7 +177,7 @@ export function settingsAddressOf(d: SettingsDeployment, networkId: number): str
   return settingsScriptAddress(settingsScriptOf(d), networkId);
 }
 
-/** `FeeConfig { treasury, rate_bps, floor }`. */
+/** `FeeConfig { treasury, rate_bps, floor, token_floors }`. */
 export function feeConfigToData(fee: FeeConfig): Data {
   return mConStr0([
     addressToData(fee.treasury),
@@ -562,6 +563,9 @@ function newBuilder(input: ChainInput): TxBuilder {
 }
 
 /** Options of one agent spend; the overrides exist to build attacks in tests. */
+/** The protocol fee Settings output and its datum, as read at one moment. */
+export type FeeSnapshot = Awaited<ReturnType<SettingsInstance["fetch"]>>;
+
 /** What one agent spend of `amount` sends to the treasury and takes from the vault. */
 export type SpendQuote = {
   /** The tagged treasury output's value: the fee, at least the ledger minimum. */
@@ -584,6 +588,11 @@ export type SpendOptions = {
   validUntil?: number;
   signers?: string[];
   feeOverride?: { address?: string; tag?: string; lovelace?: bigint; token?: bigint };
+  /**
+   * The protocol Settings as read once by the caller, so the quote, the build
+   * and any check before it use the same fee config.
+   */
+  fees?: FeeSnapshot;
   /** Other assets to take from the vault into the payout (only an attack does this). */
   payoutExtra?: Asset[];
   nextOverride?: BudgetState;
@@ -594,12 +603,34 @@ function networkIdOf(network: NetworkInput): 0 | 1 {
 }
 
 /**
+ * Raise the lovelace of the output labelled `label` to its ledger minimum,
+ * from the protocol parameters, when it holds less. The library's Settings
+ * parts carry a fixed 1.5 ADA at launch and the input's value after, but a
+ * fee config with a treasury address, a pending proposal or a growing member
+ * or token-floor list needs more; the Settings validator lets the value grow.
+ */
+async function withMinimumAda(input: ChainInput, parts: PartEntry[], label: string): Promise<PartEntry[]> {
+  // NaN asks every Mesh provider for the current epoch.
+  const params = await input.provider.fetchProtocolParameters(Number.NaN);
+  const walk = (p: unknown): unknown => {
+    if (Array.isArray(p)) return p.map(walk);
+    const o = p as { kind?: string; label?: string; output?: { amount?: { coin?: string } } } | null;
+    if (o && typeof o === "object" && o.kind === "output" && o.label === label && o.output?.amount) {
+      const need = minCoin(o as never, { coinsPerUtxoSize: params.coinsPerUtxoSize });
+      const have = BigInt(o.output.amount.coin ?? "0");
+      if (have >= need) return p;
+      return { ...o, output: { ...o.output, amount: { ...o.output.amount, coin: need.toString() } } };
+    }
+    return p;
+  };
+  return walk(parts) as PartEntry[];
+}
+
+/**
  * Launch a Settings instance owned by `wallet`'s key, holding `current`. The
  * protocol launches one for its `FeeConfig`; each owner launches one for its
  * fleet's `WalletConfig`.
  */
-const SETTINGS_MIN_LOVELACE = 3_000_000n;
-
 export async function launchSettingsInstance(
   input: ChainInput & { wallet: TxWallet; current: Data; applyDelay: number },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
@@ -619,12 +650,8 @@ export async function launchSettingsInstance(
     datum: { current: input.current, next: null, nextApply: null },
     applyAuth: { kind: "key", hash: deployment.authKeyHash },
     networkId: networkIdOf(input.network),
-    // The library's 1.5 ADA default is below the ledger minimum for a fee
-    // config (it holds the treasury address), and a pending proposal doubles
-    // the datum; 3 ADA covers both and comes back when the instance closes.
-    minUtxoLovelace: SETTINGS_MIN_LOVELACE,
   });
-  const built = await builder.build(parts, { payer: input.wallet });
+  const built = await builder.build(await withMinimumAda(input, parts, "settings"), { payer: input.wallet });
   return { built, deployment };
 }
 
@@ -668,14 +695,14 @@ export class SettingsInstance {
     };
     const builder = newBuilder(this.input);
     const built = await builder.build(
-      proposeParts({
+      await withMinimumAda(this.input, proposeParts({
         ...timing,
         script: settingsScriptOf(this.deployment),
         settingsUtxo: utxo,
         datum: this.rawDatum(datum, current, null),
         newValue: value,
         proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
-      }),
+      }), "settings"),
       { payer: this.input.wallet },
     );
     return { built, applyAfter: proposalTiming(timing).nextApply };
@@ -688,16 +715,30 @@ export class SettingsInstance {
     const { utxo, datum } = await this.fetch();
     const builder = newBuilder(this.input);
     return builder.build(
-      applyParts({
+      await withMinimumAda(this.input, applyParts({
         script: settingsScriptOf(this.deployment),
         settingsUtxo: utxo,
         datum: { current, next, nextApply: datum.nextApply },
         validFrom,
         applyAuth: { kind: "key", hash: this.deployment.authKeyHash },
-      }),
+      }), "settings"),
       { payer: this.input.wallet },
     );
   }
+}
+
+/**
+ * Refuse a fee config every vault's rule would refuse: the rate within 0 to
+ * 1%, the ADA floor within 0 to 1 ADA, and no negative token floor. (A token
+ * floor's ceiling is each vault's own `maxTokenFloor`.)
+ */
+export function assertFeeConfigValid(fee: FeeConfig): void {
+  const problems = [
+    ...(Number.isInteger(fee.rateBps) && fee.rateBps >= 0 && fee.rateBps <= MAX_RATE_BPS ? [] : [`rate must be 0 to ${MAX_RATE_BPS} bps`]),
+    ...(fee.floor >= 0n && fee.floor <= MAX_FLOOR_LOVELACE ? [] : [`floor must be 0 to ${MAX_FLOOR_LOVELACE} lovelace`]),
+    ...fee.tokenFloors.filter((t) => t.floor < 0n).map((t) => `token floor for ${t.unit} is negative`),
+  ];
+  if (problems.length > 0) throw new Error(`Fee config refused: ${problems.join("; ")}`);
 }
 
 /** The protocol's fee Settings instance. */
@@ -719,9 +760,7 @@ export class ProtocolFee extends SettingsInstance {
    * proposal above them is a mistake the client stops unless `unchecked`.
    */
   async proposeFee(fee: FeeConfig, opts: { unchecked?: boolean; now?: number } = {}) {
-    if (!opts.unchecked && (fee.rateBps > MAX_RATE_BPS || fee.floor > MAX_FLOOR_LOVELACE || fee.rateBps < 0 || fee.floor < 0n)) {
-      throw new Error(`Fee above the on-chain ceilings (rate <= ${MAX_RATE_BPS} bps, floor <= ${MAX_FLOOR_LOVELACE})`);
-    }
+    if (!opts.unchecked) assertFeeConfigValid(fee);
     const { current } = await this.read();
     return this.propose(feeConfigToData(fee), feeConfigToData(current), opts.now);
   }
@@ -741,7 +780,7 @@ export class Fleet extends SettingsInstance {
     const next = datum.next ? decodeWalletConfig(datum.next) : null;
     return {
       ...current,
-      frozen: current.threshold > new Set(current.members).size,
+      frozen: isFrozen(current),
       pending: next && datum.nextApply !== null ? { ...next, applyAfter: datum.nextApply } : null,
     };
   }
@@ -755,10 +794,14 @@ export class Fleet extends SettingsInstance {
     );
   }
 
-  /** Propose stopping every agent: a threshold no signer set can reach. */
+  /**
+   * Propose stopping every agent: a threshold no signer set can reach. It is
+   * at least 2, so a fleet with no agents yet (threshold 1, as launched) is
+   * told apart from a frozen one.
+   */
   async proposeFreeze(now?: number) {
     const { members } = await this.read();
-    return this.proposeConfig(members, new Set(members).size + 1, now);
+    return this.proposeConfig(members, Math.max(new Set(members).size + 1, 2), now);
   }
 
   async proposeUnfreeze(now?: number) {
@@ -766,8 +809,15 @@ export class Fleet extends SettingsInstance {
     return this.proposeConfig(members, 1, now);
   }
 
-  /** Propose the member list (agent keys) with the fleet running. */
+  /**
+   * Propose the member list (agent keys) with the fleet running. Refused
+   * while the fleet is frozen or a change is pending: setting members runs the
+   * fleet, and only `proposeUnfreeze` may end a freeze.
+   */
   async proposeMembers(members: string[], now?: number) {
+    const cur = await this.read();
+    if (cur.frozen) throw new Error("The fleet is frozen: unfreeze it before changing its agents");
+    if (cur.pending) throw new Error("A fleet change is pending: apply it before changing its agents");
     return this.proposeConfig(members, 1, now);
   }
 
@@ -780,6 +830,15 @@ export class Fleet extends SettingsInstance {
       now,
     );
   }
+}
+
+/**
+ * Whether a fleet config is frozen: its threshold is above what its members
+ * can reach. A fleet with no agents and threshold 1 (as launched) is not: it
+ * is waiting for its first agent.
+ */
+export function isFrozen(config: { members: string[]; threshold: number }): boolean {
+  return config.threshold > Math.max(new Set(config.members).size, 1);
 }
 
 /** A fleet `WalletConfig` value with these agents and the fleet running. */
@@ -975,8 +1034,8 @@ export class Vault {
    * and what leaves the vault. One quote feeds the build, the co-sign decision
    * and the CLI and console, so they agree.
    */
-  async quote(amount: bigint, override: SpendOptions["feeOverride"] = {}): Promise<SpendQuote> {
-    const fee = decodeFeeConfig((await this.protocol.fetch()).datum.current, this.networkId);
+  async quote(amount: bigint, override: SpendOptions["feeOverride"] = {}, fees?: FeeSnapshot): Promise<SpendQuote> {
+    const fee = decodeFeeConfig((fees ?? (await this.protocol.fetch())).datum.current, this.networkId);
     // NaN asks every Mesh provider for the current epoch.
     const params = await this.input.provider.fetchProtocolParameters(Number.NaN);
     const budget = this.deployment.budget;
@@ -1028,11 +1087,11 @@ export class Vault {
   ): Promise<{ parts: PartEntry[]; quote: SpendQuote; validUntil: number }> {
     const v = await this.mustRead();
     const now = opts.now ?? (await chainTime(this.input.provider));
-    const fees = await this.protocol.fetch();
+    const fees = opts.fees ?? (await this.protocol.fetch());
     const fee = decodeFeeConfig(fees.datum.current, this.networkId);
     const unit = unitOf(this.deployment.budget);
     const override = opts.feeOverride ?? {};
-    const quote = await this.quote(amount, override);
+    const quote = await this.quote(amount, override, fees);
 
     const payout: Asset[] = mergeAssets([{ unit, quantity: amount.toString() }], opts.payoutExtra ?? []);
     const fromVault: Asset[] = this.deployment.budget.policyId === ""

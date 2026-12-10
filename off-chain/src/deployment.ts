@@ -25,7 +25,7 @@ export function fleetOf(d: DeploymentRecord): SettingsDeployment {
   return d.fleet;
 }
 
-const BIGINT_FIELDS = new Set(["maxSpend", "cosignAbove", "maxTxFee", "floor"]);
+const BIGINT_FIELDS = new Set(["maxSpend", "maxTokenFloor", "cosignAbove", "maxTxFee", "floor"]);
 
 /** JSON with bigints written as strings. */
 export function serializeDeployment(d: DeploymentRecord): string {

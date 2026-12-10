@@ -3,6 +3,7 @@ import { walletDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import { bundledBlueprint, hasBundledBlueprint } from "./blueprint.js";
+import { parseDeployment, serializeDeployment } from "./deployment.js";
 import {
   ADA_BUDGET,
   AGENT_RULE_FIELDS,
@@ -117,6 +118,20 @@ describe.runIf(hasBundledBlueprint())("vault datum", () => {
     const cbor = serializeData(walletDatumToData(vaultDatum(vault, ctx, state)), "Mesh");
     const ruleHash = vaultDatum(vault, ctx, state).spenders[0]!.scriptHash;
     expect(decodeBudgetState(cbor, ruleHash)).toEqual(state);
+  });
+
+  // Review finding token-cap-roundtrip: a token vault's floor cap is a script
+  // parameter, so reading the record back must give the same vault script.
+  it("keeps a token vault's script after the deployment record is saved and read back", () => {
+    const tokenVault: VaultDeployment = {
+      ...vault,
+      budget: { policyId: "55".repeat(28), assetName: "555344" },
+      maxTokenFloor: 250_000n,
+    };
+    const record = { network: "preprod", protocol: { ...ctx.protocol, treasury: vault.treasury }, fleet: ctx.fleet, vaults: [tokenVault], txs: [] };
+    const back = parseDeployment(serializeDeployment(record)).vaults[0]!;
+    expect(back.maxTokenFloor).toBe(250_000n);
+    expect(spenderScriptsOf(back, ctx).rule.code).toBe(spenderScriptsOf(tokenVault, ctx).rule.code);
   });
 
   it("points scripts with a reference output at it and leaves the rest attached", () => {
