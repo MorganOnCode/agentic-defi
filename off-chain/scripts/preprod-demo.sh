@@ -20,12 +20,15 @@ seller=${SELLER_ADDRESS:-$(grep -E '^SELLER_ADDRESS=' .env.local | cut -d= -f2-)
 
 # Test networks only, and a fresh deployment: checked before anything is signed.
 cli wallets
-case "$(head -1 "$last")" in
-  "Network: preprod via local devnet"*) record=../deployments/devnet.json ;;
-  "Network: preprod via"*) record=../deployments/preprod.json ;;
-  *) echo "✗ this demo runs only on preprod or a local devnet: $(head -1 "$last")" | tee -a "$out"; exit 1 ;;
+connection=$(grep -m1 '^Network: ' "$last" | cut -d' ' -f2- || true)
+case "$connection" in
+  "preprod via local devnet"*) record=../deployments/devnet.json ;;
+  "preprod via"*) record=../deployments/preprod.json ;;
+  *) echo "✗ this demo runs only on preprod or a local devnet, not: ${connection:-no network read}" | tee -a "$out"; exit 1 ;;
 esac
 [ ! -e "$record" ] || { echo "✗ $record exists: this demo starts a new deployment; move it away first" | tee -a "$out"; exit 1; }
+# Every later process refuses to act on any other connection (see loadEnv).
+export CARDANO_INIT_EXPECT_CONNECTION="$connection"
 cli fund-protocol 20
 cli protocol-init 50 1000000 86400000
 cli fleet-init

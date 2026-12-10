@@ -64,7 +64,20 @@ export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".
   } else {
     provider = { kind: "koios", network, token: env("KOIOS_API_KEY") || undefined };
   }
+  // A run that checked its connection once (the demo script) pins it here, so
+  // a later process cannot be sent elsewhere by a changed .env, such as a
+  // stopped devnet clearing INDEXER_URL in the middle of the run.
+  const connection = `${network} via ${describeProvider(provider)}`;
+  const pinned = env("CARDANO_INIT_EXPECT_CONNECTION");
+  if (pinned && pinned !== connection) {
+    throw new Error(`This run was checked on ${pinned}, but the connection is now ${connection}; stopping`);
+  }
   return { network, networkId: NETWORK_IDS[network], provider };
+}
+
+/** The connection as the CLI prints it and a pinned run compares it. */
+export function describeConnection(env: NodeEnv): string {
+  return `${env.network} via ${describeProvider(env.provider)}`;
 }
 
 export function createProvider(config: ProviderConfig): ChainProvider {

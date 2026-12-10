@@ -10,7 +10,7 @@ import {
   type ChainProvider,
   createProvider,
   deploymentName,
-  describeProvider,
+  describeConnection,
   ensureAgentKey,
   loadAgentKeys,
   loadDeployment,
@@ -174,7 +174,7 @@ async function proposeAndApply<P extends { built: BuiltTx; applyAfter: number }>
 
 const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   async wallets(c) {
-    console.log(`Network: ${c.env.network} via ${describeProvider(c.env.provider)}`);
+    console.log(`Network: ${describeConnection(c.env)}`);
     for (const [label, w] of [["owner", await ownerWallet(c)], ["protocol", await protocolWallet(c)]] as const) {
       const addr = await w.getChangeAddress();
       const utxos = await c.provider.fetchAddressUTxOs(addr);
@@ -349,7 +349,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   },
 
   async status(c) {
-    console.log(`Network: ${c.env.network} via ${describeProvider(c.env.provider)}`);
+    console.log(`Network: ${describeConnection(c.env)}`);
     console.log(`Blueprint bundled: ${hasBundledBlueprint()}`);
     const d = loadDeployment(deploymentName(c.env));
     if (!d) return console.log("No deployment yet.");
