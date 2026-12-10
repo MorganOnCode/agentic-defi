@@ -14,9 +14,10 @@
 //// 3. Owner co-sign: a spend whose outflow exceeds `cosign_above` also needs
 ////    the owner's Ed25519 signature.
 //// 4. Protocol fee: the spend pays the protocol treasury, in an output tagged
-////    with this vault's script hash, the larger of a floor and a rate. The
-////    values come from a protocol Settings instance read as a reference
-////    input; values above the ceilings in this module are refused.
+////    with this vault's script hash, the larger of a floor and a rate, both in
+////    the budget asset. The values come from a protocol Settings instance read
+////    as a reference input; values above the ceilings are refused (in this
+////    module for ADA, in the vault's own `max_token_floor` for a token floor).
 
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
@@ -58,6 +59,10 @@ pub type AgentRule {
   interval: Int,
   /// Most of the budget asset the vault may pay out per period, fee included.
   max_spend: Int,
+  /// Highest token fee floor this vault accepts, in the budget token's units:
+  /// the token counterpart of `max_floor`, set by the owner because token
+  /// units have no common scale. Unused by an ADA vault.
+  max_token_floor: Int,
   /// The protocol Settings instance holding the `FeeConfig`. Its apply delay
   /// is a parameter of that Settings script, so pinning the instance here
   /// also pins the delay a fee change must wait out.
@@ -79,6 +84,16 @@ pub type BudgetState {
 pub type FeeConfig {
   treasury: Address,
   rate_bps: Int,
+  /// Floor for ADA-budget vaults, in lovelace.
+  floor: Int,
+  /// Floors for token-budget vaults, each in its own token's units; a token
+  /// not listed has no floor.
+  token_floors: List<TokenFloor>,
+}
+
+pub type TokenFloor {
+  policy: PolicyId,
+  name: AssetName,
   floor: Int,
 }
 
@@ -87,6 +102,7 @@ pub fn params_valid(rule: AgentRule) -> Bool {
     rule.interval > 0,
     rule.max_spend >= 0,
     rule.cosign_above >= 0,
+    rule.max_token_floor >= 0,
   }
 }
 
@@ -102,6 +118,28 @@ pub fn fee_config_valid(fee: FeeConfig) -> Bool {
     fee.rate_bps <= max_rate_bps,
     fee.floor >= 0,
     fee.floor <= max_floor,
+    list.all(fee.token_floors, fn(t) { t.floor >= 0 }),
+  }
+}
+
+/// The floor that applies to this vault, in the budget asset: the lovelace
+/// floor for an ADA vault, the token's listed floor (or none) for a token
+/// vault. Fails when a token floor is above the vault's `max_token_floor`.
+pub fn floor_for(fee: FeeConfig, rule: AgentRule) -> Int {
+  if rule.budget_policy == assets.ada_policy_id {
+    fee.floor
+  } else {
+    let floor = when
+      list.find(
+        fee.token_floors,
+        fn(t) { t.policy == rule.budget_policy && t.name == rule.budget_name },
+      )
+    is {
+      Some(t) -> t.floor
+      None -> 0
+    }
+    expect floor <= rule.max_token_floor
+    floor
   }
 }
 
@@ -194,21 +232,19 @@ pub fn fee_output(
 }
 
 /// Whether `paid` covers the fee on a spend that pays out `base` of the
-/// budget asset. For an ADA budget the fee is the larger of the floor and the
-/// rate. For a token budget the two have no common unit on-chain, so the floor
-/// is due in ADA and the rate in the token.
+/// budget asset: at least the larger of the floor and the rate, both in the
+/// budget asset. A token vault's fee output also needs the ledger's minimum
+/// ADA, which the agent's float supplies and the fee does not count.
 pub fn fee_covered(
   paid: Assets,
   base: Int,
   fee: FeeConfig,
   rule: AgentRule,
 ) -> Bool {
-  let rate_part = rate_fee(base, fee.rate_bps)
-  if rule.budget_policy == assets.ada_policy_id {
-    assets.lovelace_of(paid) >= max(fee.floor, rate_part)
-  } else {
-    assets.lovelace_of(paid) >= fee.floor && budget_quantity(paid, rule) >= rate_part
-  }
+  budget_quantity(paid, rule) >= max(
+    floor_for(fee, rule),
+    rate_fee(base, fee.rate_bps),
+  )
 }
 
 fn max(a: Int, b: Int) -> Int {

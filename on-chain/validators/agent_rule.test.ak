@@ -3,7 +3,7 @@
 //// plus registration and property tests over amounts.
 
 use agent_rule
-use agent_vault/rule.{AgentRule, BudgetState, FeeConfig}
+use agent_vault/rule.{AgentRule, BudgetState, FeeConfig, TokenFloor}
 use aiken/crypto.{VerificationKeyHash}
 use aiken/fuzz
 use aiken/interval.{Finite, Interval, IntervalBound}
@@ -77,12 +77,14 @@ fn ada_rule() -> AgentRule {
     budget_name: assets.ada_asset_name,
     interval: day,
     max_spend: 50 * ada,
+    max_token_floor: 0,
     fee_settings_policy: fee_policy,
     fee_settings_token: fee_token,
   }
 }
 
-/// A token vault: 50 USDM a day, co-sign above 20 USDM.
+/// A token vault: 50 USDM a day, co-sign above 20 USDM, and a protocol fee
+/// floor of at most 1 USDM accepted.
 fn usdm_rule() -> AgentRule {
   AgentRule {
     ..ada_rule(),
@@ -90,12 +92,44 @@ fn usdm_rule() -> AgentRule {
     budget_name: usdm_name,
     max_spend: 50_000_000,
     cosign_above: 20_000_000,
+    max_token_floor: 1_000_000,
+  }
+}
+
+/// The spec fee with a floor of `floor` USDM units for USDM vaults.
+fn usdm_floor_config(floor: Int) -> FeeConfig {
+  FeeConfig {
+    ..fee_config(),
+    token_floors: [TokenFloor { policy: usdm_policy, name: usdm_name, floor }],
+  }
+}
+
+/// A 10 USDM refill paying `fee` USDM from the vault, with the fee output's
+/// minimum ADA from the agent's float.
+fn usdm_spend(fee: Int, cfg: FeeConfig) -> Spend {
+  Spend {
+    ..ada_spend(),
+    held: assets.from_lovelace(5 * ada)
+      |> assets.add(usdm_policy, usdm_name, 100_000_000),
+    payout: assets.from_asset(usdm_policy, usdm_name, 10_000_000),
+    fee: assets.from_asset(usdm_policy, usdm_name, fee),
+    fee_extra_ada: 1_200_000,
+    fee_cfg: cfg,
+    next: BudgetState {
+      period: t0 / day * day + day,
+      acc_spend: 10_000_000 + fee,
+    },
   }
 }
 
 /// 0.5% with a 0.5 ADA floor.
 fn fee_config() -> FeeConfig {
-  FeeConfig { treasury: treasury(), rate_bps: 50, floor: 500_000 }
+  FeeConfig {
+    treasury: treasury(),
+    rate_bps: 50,
+    floor: 500_000,
+    token_floors: [],
+  }
 }
 
 fn nft() -> Assets {
@@ -280,21 +314,32 @@ test large_spend_with_owner_cosign() {
   )
 }
 
-test token_budget_charges_floor_in_ada_and_rate_in_token() {
-  // 10 USDM out; 0.5% is 0.05 USDM. The fee output carries 0.05 USDM from
-  // the vault and its ADA from the agent's float, so the vault keeps its ADA.
+test token_budget_pays_rate_in_token() {
+  // 10 USDM out; 0.5% is 0.05 USDM, above the (absent) USDM floor. The fee
+  // is paid in USDM from the vault; its output's ADA comes from the float.
+  run(usdm_rule(), usdm_spend(50_000, fee_config()))
+}
+
+test token_budget_ignores_the_ada_floor() {
+  // The 0.5 ADA floor is for ADA vaults: a USDM vault owes no ADA fee.
   run(
     usdm_rule(),
-    Spend {
-      ..ada_spend(),
-      held: assets.from_lovelace(5 * ada)
-        |> assets.add(usdm_policy, usdm_name, 100_000_000),
-      payout: assets.from_asset(usdm_policy, usdm_name, 10_000_000),
-      fee: assets.from_asset(usdm_policy, usdm_name, 50_000),
-      fee_extra_ada: 1_200_000,
-      next: BudgetState { period: t0 / day * day + day, acc_spend: 10_050_000 },
-    },
+    usdm_spend(50_000, FeeConfig { ..fee_config(), floor: 1_000_000 }),
   )
+}
+
+test token_floor_applies_in_token() {
+  // A 0.1 USDM floor is above the 0.05 USDM rate, so 0.1 USDM is owed.
+  run(usdm_rule(), usdm_spend(100_000, usdm_floor_config(100_000)))
+}
+
+test token_floor_underpaid_rejected() fail {
+  run(usdm_rule(), usdm_spend(50_000, usdm_floor_config(100_000)))
+}
+
+test token_floor_above_vault_cap_refused() fail {
+  // 2 USDM is above the 1 USDM floor this vault accepts, even when paid.
+  run(usdm_rule(), usdm_spend(2_000_000, usdm_floor_config(2_000_000)))
 }
 
 test token_budget_vault_ada_cannot_leave() fail {
@@ -466,7 +511,12 @@ test fee_underpaid_rejected() fail {
 test fee_rate_above_floor_applies() fail {
   // With no floor the rate alone applies: 1% of 15 ADA is 0.15 ADA, so a
   // 0.1 ADA fee output fails.
-  let cfg = FeeConfig { treasury: treasury(), rate_bps: 100, floor: 0 }
+  let cfg = FeeConfig {
+    treasury: treasury(),
+    rate_bps: 100,
+    floor: 0,
+    token_floors: [],
+  }
   run(
     ada_rule(),
     Spend {
@@ -501,7 +551,12 @@ test fee_floor_above_ceiling_refused() fail {
 
 test fee_at_ceilings_accepted() {
   // 1% of 10 ADA is 0.1 ADA, below the 1 ADA floor; 1.2 ADA covers both.
-  let cfg = FeeConfig { treasury: treasury(), rate_bps: 100, floor: 1_000_000 }
+  let cfg = FeeConfig {
+    treasury: treasury(),
+    rate_bps: 100,
+    floor: 1_000_000,
+    token_floors: [],
+  }
   run(ada_rule(), Spend { ..ada_spend(), fee_cfg: cfg })
 }
 
@@ -644,7 +699,15 @@ fn fee_case() -> Fuzzer<(Int, FeeConfig)> {
           fuzz.map(
             fuzz.int_between(0, 1_000_000),
             fn(floor) {
-              (payout, FeeConfig { treasury: treasury(), rate_bps, floor })
+              (
+                payout,
+                FeeConfig {
+                  treasury: treasury(),
+                  rate_bps,
+                  floor,
+                  token_floors: [],
+                },
+              )
             },
           )
         },
