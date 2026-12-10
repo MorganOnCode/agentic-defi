@@ -16,7 +16,8 @@
 import { existsSync, writeFileSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { type BuiltTx, type NetworkInput, output, TxBuilder, YaciProvider } from "@meshsdk/core";
+import { type BuiltTx, minCoin, type NetworkInput, output, TxBuilder, YaciProvider } from "@meshsdk/core";
+import { walletDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "../src/blueprint.js";
@@ -32,6 +33,7 @@ import {
   ProtocolFee,
   Vault,
   type VaultContext,
+  vaultDatum,
   type VaultDeployment,
 } from "../src/vault.js";
 import {
@@ -149,11 +151,20 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       const vaultA = a.vault;
       const vaultB = b.vault;
 
-      // Measured: ADA a vault locks besides its deposit (min UTxO of the vault
-      // output plus the three spender scripts' stake deposits, all refundable).
+      // Measured: ADA a vault ties up besides its budget funds, all of it
+      // refundable: the vault output's ledger minimum and the three spender
+      // scripts' stake deposits (the reference scripts are added below).
       const params = await provider.fetchProtocolParameters();
       const stateA0 = (await vaultA.read())!;
-      const lockedPerVault = stateA0.lovelace - 600n * ADA + 3n * BigInt(params.keyDeposit);
+      const vaultMinLovelace = minCoin(
+        output({
+          address: vaultA.address,
+          value: [{ unit: vaultA.nftUnit, quantity: "1" }],
+          datum: { type: "inline", data: walletDatumToData(vaultDatum(a.deployment, ctx, stateA0.state)) },
+        }),
+        { coinsPerUtxoSize: params.coinsPerUtxoSize },
+      );
+      const stakeDeposits = 3n * BigInt(params.keyDeposit);
 
       const treasuryBalance = async () => lovelaceAt(await provider.fetchAddressUTxOs(treasury.address));
       const tagged = async (walletHash: string) =>
@@ -259,10 +270,16 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       );
 
       // Two vault spends only fit in one transaction with reference scripts.
+      let referenceScriptsLovelace = 0n;
       for (const v of [a, b]) {
         const pub = await v.vault.publishReferenceScripts(owner.wallet);
         await submit(provider, pub.built);
         v.deployment = { ...v.deployment, refs: pub.refs };
+        if (v === a) {
+          referenceScriptsLovelace = lovelaceAt(
+            (await provider.fetchUTxOs(pub.built.txHash)).filter((u) => u.output.address === v.vault.referenceAddress),
+          );
+        }
       }
       const refA = new Vault(input, a.deployment, ctx);
       const refB = new Vault(input, b.deployment, ctx);
@@ -347,7 +364,10 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await submit(provider, await vaultB.spend(agentB.wallet, 1n * ADA));
 
       const measurements = {
-        lovelaceLockedPerVault: lockedPerVault.toString(),
+        vaultOutputMinLovelace: vaultMinLovelace.toString(),
+        stakeDepositsLovelace: stakeDeposits.toString(),
+        referenceScriptsLovelace: referenceScriptsLovelace.toString(),
+        refundableLovelacePerVault: (vaultMinLovelace + stakeDeposits + referenceScriptsLovelace).toString(),
         networkFeePerRefillLovelace: refillNetworkFee.toString(),
         networkFeePerRefillWithReferenceScriptsLovelace: refillNetworkFeeWithRefs.toString(),
         freezeToFirstRefusedSpendMs: freezeToRefusalMs,
