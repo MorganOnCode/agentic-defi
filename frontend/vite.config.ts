@@ -1,0 +1,63 @@
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { defineConfig, type Plugin } from "vite";
+import { nodePolyfills } from "vite-plugin-node-polyfills";
+
+// The console is static except for two local files the operator's own machine
+// serves it: the deployment record (public chain data, committed) and the
+// refills waiting for a co-sign (written by the agent's CLI). Nothing here
+// holds a key or sits between the agents and the chain.
+
+const root = resolve(__dirname, "..");
+const network = (process.env.CARDANO_NETWORK ?? readEnvNetwork() ?? "preprod").trim();
+
+function readEnvNetwork(): string | undefined {
+  const path = resolve(root, ".env");
+  if (!existsSync(path)) return undefined;
+  return /^CARDANO_NETWORK=(.*)$/m.exec(readFileSync(path, "utf-8"))?.[1];
+}
+
+function localFiles(): Plugin {
+  const pendingDir = resolve(root, "off-chain", "pending");
+  return {
+    name: "agent-console-local-files",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const json = (status: number, body: unknown) => {
+          res.statusCode = status;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(body));
+        };
+        if (req.url === "/api/deployment") {
+          const path = resolve(root, "deployments", `${network}.json`);
+          if (!existsSync(path)) return json(404, { error: `no deployments/${network}.json` });
+          res.setHeader("content-type", "application/json");
+          return res.end(readFileSync(path));
+        }
+        if (req.url === "/api/pending" && req.method === "GET") {
+          if (!existsSync(pendingDir)) return json(200, []);
+          const items = readdirSync(pendingDir)
+            .filter((f) => f.endsWith(".json"))
+            .map((f) => JSON.parse(readFileSync(resolve(pendingDir, f), "utf-8")));
+          return json(200, items);
+        }
+        const done = /^\/api\/pending\/([\w-]+)$/.exec(req.url ?? "");
+        if (done && req.method === "DELETE") {
+          rmSync(resolve(pendingDir, `${done[1]}.json`), { force: true });
+          return json(200, { removed: done[1] });
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  envDir: root,
+  envPrefix: ["BLOCKFROST_", "KOIOS_", "CARDANO_NETWORK"],
+  plugins: [nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events", "process"] }), localFiles()],
+  server: { port: Number(process.env.FRONTEND_PORT ?? 5173), host: "127.0.0.1" },
+  build: { target: "es2022" },
+  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+});
