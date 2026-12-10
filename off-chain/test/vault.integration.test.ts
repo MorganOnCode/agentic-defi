@@ -112,6 +112,28 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
     "enforces the budget, key, expiry, co-sign, freeze and protocol fee",
     async () => {
       const provider = new YaciProvider(indexerUrl, adminUrl);
+      // Yaci keeps no transaction bytes, so the trail checks below read every
+      // transaction this test submits through `withBytes`, which serves those
+      // bytes on Blockfrost's route as a provider that keeps them does.
+      const submitted = new Map<string, string>();
+      const submitTx = provider.submitTx.bind(provider);
+      provider.submitTx = async (tx: string) => {
+        const hash = await submitTx(tx);
+        submitted.set(hash, tx);
+        return hash;
+      };
+      const withBytes = new Proxy(provider, {
+        get(target, key, recv) {
+          if (key === "get") {
+            return async (url: string) => {
+              const m = /^txs\/([0-9a-f]{64})\/cbor$/.exec(url);
+              return m && submitted.has(m[1]!) ? { cbor: submitted.get(m[1]!) } : target.get(url);
+            };
+          }
+          const v = Reflect.get(target, key, recv);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
       const network: NetworkInput = await devnetNetwork(provider, indexerUrl, adminUrl);
       const input: ChainInput = { provider, network, proposeTtlMs: 20_000, spendTtlMs: 20_000 };
       // The same chain, with attacks let through to the node.
@@ -278,11 +300,16 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       // A float too small for the purchase: the client refills it first, by
       // what the seller's own transaction lacks, then pays. A purchase the
       // ledger cannot carry (below an output's minimum ADA) is refused before
-      // any refill, so it costs the vault no fee.
-      const p = await createVault(vaultParams(agentP, "agent-p", now + 7 * DAY), lovelace(40n * ADA));
-      const clientP = new AgentClient(p.vault, agentP.wallet);
+      // any refill, so it costs the vault no fee. So is a purchase whose
+      // refill would pass the 200 ADA budget left this period: the vault
+      // holds 240 ADA, but no refill is sent or queued for the owner.
+      const p = await createVault(vaultParams(agentP, "agent-p", now + 7 * DAY), lovelace(240n * ADA));
+      const queuedP: PendingCosign[] = [];
+      const clientP = new AgentClient(p.vault, agentP.wallet, { onCosign: async (q) => void queuedP.push(q) });
       const pBefore = (await p.vault.read())!;
       await expect(clientP.pay(seller.address, 100_000n, waitTx)).rejects.toThrow();
+      await expect(clientP.pay(seller.address, 220n * ADA, waitTx)).rejects.toThrow(/exceeds the budget left this period/);
+      expect(queuedP).toEqual([]);
       expect((await p.vault.read())!.utxo.input).toEqual(pBefore.utxo.input);
       const sellerBeforeP = lovelaceAt(await provider.fetchAddressUTxOs(seller.address));
       const paidP = await clientP.pay(seller.address, 5n * ADA, waitTx);
@@ -685,20 +712,54 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       expect(lovelaceAt(ownerAfter)).toBe(lovelaceAt(ownerBefore) + vaultABefore.lovelace + 3n * BigInt(params.keyDeposit) - close.fee);
       expect(quantityAt(ownerAfter, otherUnit)).toBe(quantityAt(ownerBefore, otherUnit) + 5n);
 
+      // On Yaci alone the amounts read, but who signed stays unknown: it keeps
+      // neither the transaction bytes nor its required signers.
+      const yaciOnly = trailRows("agent-a", await vaultHistory(vaultA, treasury.address));
+      expect(yaciOnly.slice(0, 3).map((r) => [r.amount, r.signedBy, r.signedFrom])).toEqual([
+        [(10n * ADA).toString(), "unknown", ""],
+        [(5n * ADA).toString(), "unknown", ""],
+        [(40n * ADA).toString(), "unknown", ""],
+      ]);
+      const readingBytes = (v: Vault, provider: YaciProvider = withBytes) => new Vault({ ...input, provider }, v.deployment, ctx);
+
       // The closed vault's disbursement trail still reads from the chain: its
       // first rows are the refill, the payment to the seller and the
       // co-signed refill made above, in that order, and the export says the
       // end of a closed vault's history is not checked.
-      const trailA = await vaultHistory(vaultA, treasury.address);
-      const rowsA = trailRows("agent-a", trailA.spends);
-      expect(rowsA.slice(0, 3).map((r) => [r.transaction, r.payee, r.amount, r.fee, r.signersRequired])).toEqual([
+      const trailA = await vaultHistory(readingBytes(vaultA), treasury.address);
+      const rowsA = trailRows("agent-a", trailA);
+      // Who signed comes from each transaction's own key witnesses.
+      expect(rowsA.slice(0, 3).map((r) => [r.transaction, r.payee, r.amount, r.fee, r.signedBy])).toEqual([
         [refill.txHash, agentA.address, (10n * ADA).toString(), fee1.toString(), "agent"],
         [directPay.txHash, seller.address, (5n * ADA).toString(), fee2.toString(), "agent"],
         [bigRefill, agentA.address, (40n * ADA).toString(), fee3.toString(), "agent+owner"],
       ]);
+      expect(rowsA.slice(0, 3).every((r) => r.signedFrom === "witnesses")).toBe(true);
       expect(rowsA[2]!.budgetUsed).toBe((10n * ADA + fee1 + 5n * ADA + fee2 + 40n * ADA + fee3).toString());
       expect(trailA.complete).toBe(false);
-      expect(trailA.gaps).toContain("the vault is closed: the end of its history is not checked");
+      expect(trailA.gaps).toEqual(["the vault is closed: the end of its history is not checked"]);
+      expect(rowsA.every((r) => r.historyComplete === "no")).toBe(true);
+
+      // An indexer that leaves out a middle link of the vault's chain (here
+      // the payment to the seller): the read notices that the next link spends
+      // an output it never saw, says the history is incomplete, and still
+      // reads the later co-signed refill's amount from that output.
+      const gappy = new Proxy(withBytes, {
+        get(target, key, recv) {
+          if (key === "fetchAddressTxs") {
+            return async (address: string) => (await target.fetchAddressTxs(address)).filter((t) => t.hash !== directPay.txHash);
+          }
+          const v = Reflect.get(target, key, recv);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const gappyA = readingBytes(vaultA, gappy);
+      const trailGappy = await vaultHistory(gappyA, treasury.address);
+      expect(trailGappy.complete).toBe(false);
+      expect(trailGappy.gaps.some((g) => g.includes(`the history read skips the transaction that made ${directPay.txHash}#`))).toBe(true);
+      const gappyRows = trailRows("agent-a", trailGappy);
+      expect(gappyRows.map((r) => r.transaction).slice(0, 2)).toEqual([refill.txHash, bigRefill]);
+      expect(gappyRows[1]!.amount).toBe((40n * ADA).toString());
 
       // Fixing the fee config brings agent spends back.
       const fix = await protocol.proposeFee({ treasury: treasury.address, ...FEE });
@@ -715,7 +776,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await submit(provider, pubB.built);
       const vaultBRefs = new Vault(input, { ...vaultB.deployment, refs: pubB.refs }, ctx);
       const bBefore = (await vaultB.read())!;
-      const trailBBefore = await vaultHistory(vaultBRefs, treasury.address);
+      const trailBBefore = await vaultHistory(readingBytes(vaultBRefs), treasury.address);
       expect(trailBBefore.complete).toBe(true);
       const limited = await vaultBRefs.changeLimits(owner.wallet, { ...vaultBRefs.deployment, maxSpend: 3n * ADA, cosignAbove: 3n * ADA });
       await submit(provider, limited.built);
@@ -731,17 +792,15 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       await refused("over the changed budget", [attackB2], attackSpend(attackB2, agentB.wallet, 25n * ADA / 10n), [agentB.wallet, owner.wallet]);
       await submit(provider, await vaultB2.spend(agentB.wallet, 1n * ADA));
       expect((await vaultB2.read())!.state.accSpend).toBe(1n * ADA + max(1_000_000n, taggedMin(vaultB2.walletHash, 1_000_000n)));
-      // Across the limits change the trail keeps every earlier row as it was
-      // (transaction, payee, amounts, budget used); only whether the owner had
-      // to sign becomes unknown, as the new instance's co-sign amount does not
-      // apply to spends the old one accepted.
-      const trailBAfter = await vaultHistory(vaultB2, treasury.address);
+      // Across the limits change the trail keeps every earlier row as it was:
+      // transaction, payee, amounts, budget used and who signed.
+      const trailBAfter = await vaultHistory(readingBytes(vaultB2), treasury.address);
       expect(trailBAfter.complete).toBe(true);
-      const keep = (rows: ReturnType<typeof trailRows>) => rows.map((r) => [r.transaction, r.payee, r.amount, r.fee, r.budgetUsed]);
-      const before = trailRows("agent-b", trailBBefore.spends);
-      const after = trailRows("agent-b", trailBAfter.spends);
+      const keep = (rows: ReturnType<typeof trailRows>) => rows.map((r) => [r.transaction, r.payee, r.amount, r.fee, r.budgetUsed, r.signedBy]);
+      const before = trailRows("agent-b", trailBBefore);
+      const after = trailRows("agent-b", trailBAfter);
       expect(keep(after.slice(0, before.length))).toEqual(keep(before));
-      expect(after.slice(0, before.length).every((r) => r.signersRequired === "agent; owner unknown")).toBe(true);
+      expect(before.some((r) => r.signedBy === "agent")).toBe(true);
       expect(after).toHaveLength(before.length + 1);
 
       const measurements = {
