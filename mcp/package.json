@@ -1,0 +1,30 @@
+{
+  "name": "agentic-defi-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP server that gives an AI agent its devex-hackathon vault: check the budget, refill the float, pay a seller",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "agent-vault-mcp": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "agentic-defi-off-chain": "file:../off-chain",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0",
+    "dotenv": "^16.4.0",
+    "@meshsdk/core": "2.0.1"
+  }
+}

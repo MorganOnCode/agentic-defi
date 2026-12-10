@@ -1,0 +1,96 @@
+import { type AgentClient, type PayResult, type RefillResult } from "agentic-defi-off-chain";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+// The vault's agent side as MCP tools. The server holds only the agent's key:
+// every limit is enforced on chain by the vault, so a model that calls these
+// tools can spend no more than the vault lets the key spend, and a refill
+// above the co-sign amount waits for the owner.
+
+/** Amounts cross the protocol as decimal strings of the budget asset's smallest unit. */
+const units = z.string().regex(/^[0-9]+$/, "a whole number of the budget asset's smallest unit (lovelace for ADA)");
+
+const text = (value: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2) }],
+});
+
+async function guarded(run: () => Promise<unknown>) {
+  try {
+    return text(await run());
+  } catch (e) {
+    return { ...text({ error: e instanceof Error ? e.message : String(e) }), isError: true };
+  }
+}
+
+function refillView(r: RefillResult) {
+  return r.status === "submitted"
+    ? { status: "submitted", txHash: r.txHash, amount: r.amount, protocolFee: r.fee, networkFee: r.networkFee }
+    : { status: "needs-cosign", pendingId: r.pending.id, note: "Above the co-sign amount: the owner must approve this refill before it is sent." };
+}
+
+function payView(r: PayResult) {
+  return r.status === "paid"
+    ? { status: "paid", txHash: r.txHash, refill: r.refill ? refillView(r.refill) : undefined }
+    : {
+        status: "needs-cosign",
+        pendingId: r.pending.id,
+        note: "The float needs a refill above the co-sign amount; call vault_pay again once the owner has approved it.",
+      };
+}
+
+/**
+ * An MCP server over one agent client. `wait` resolves once a transaction is
+ * on chain; `vault_pay` waits for a refill before paying from the float.
+ */
+export function vaultServer(client: AgentClient, wait: (txHash: string) => Promise<void>): McpServer {
+  const server = new McpServer({ name: "agent-vault", version: "0.0.0" });
+  const d = client.vault.deployment;
+
+  server.registerTool(
+    "vault_budget",
+    {
+      title: "Check the vault budget",
+      description:
+        `The budget of vault ${d.name}: what is left to spend this period and when the period ends, what the float ` +
+        "holds, the co-sign amount, when the key expires, and whether the owner has frozen the fleet. Amounts are in " +
+        "the budget asset's smallest unit (lovelace for ADA).",
+      inputSchema: {},
+    },
+    async () =>
+      guarded(async () => {
+        const s = await client.status();
+        return {
+          ...s,
+          cosignAbove: d.cosignAbove,
+          periodEndsAt: new Date(s.periodEndsAt).toISOString(),
+          expiresAt: new Date(s.expiresAt).toISOString(),
+        };
+      }),
+  );
+
+  server.registerTool(
+    "vault_refill",
+    {
+      title: "Refill the float",
+      description:
+        "Move an amount of the budget asset from the vault to the agent's float, paying the protocol fee. The vault " +
+        "refuses more than the budget left; above the co-sign amount the refill waits for the owner's approval.",
+      inputSchema: { amount: units },
+    },
+    async ({ amount }) => guarded(async () => refillView(await client.requestRefill(BigInt(amount)))),
+  );
+
+  server.registerTool(
+    "vault_pay",
+    {
+      title: "Pay a seller",
+      description:
+        "Pay an address an amount of the budget asset from the float, refilling the float from the vault first when " +
+        "it holds too little. A payment the budget left cannot cover is refused before any refill.",
+      inputSchema: { to: z.string().min(1).describe("The seller's address on this network"), amount: units },
+    },
+    async ({ to, amount }) => guarded(async () => payView(await client.pay(to, BigInt(amount), wait))),
+  );
+
+  return server;
+}

@@ -193,7 +193,7 @@ INDEXER_URL="$API_URL" node integration.test.mjs
 
 # Run any off-chain or fullstack component's suite against this devnet too. Its
 # integration tests pick up INDEXER_URL and self-skip when no devnet is set.
-for component in off-chain protocol; do
+for component in off-chain protocol mcp; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \

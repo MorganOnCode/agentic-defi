@@ -138,6 +138,24 @@ just freeze                              # stop every agent
 just close agent-1                       # the owner takes everything back
 ```
 
+### Give an AI agent its vault over MCP
+
+`mcp/` is an MCP server that holds only the agent's key and offers three
+tools: `vault_budget` (budget left this period, float, co-sign amount, key
+expiry, whether the fleet is frozen), `vault_refill` (move an amount from the
+vault to the float; above the co-sign amount it waits for the owner) and
+`vault_pay` (pay a seller from the float, refilling first when needed). Amounts
+are in the budget asset's smallest unit. The vault enforces every limit on
+chain, so a model calling the tools can spend no more than the key may. Point
+an MCP client's server command at:
+
+```bash
+just -f mcp/Justfile serve agent-1
+```
+
+It shares the operator commands' deployment record, agent key file and co-sign
+queue, so `just cosign <id>` in `off-chain/` approves a refill it queued.
+
 ## Tests
 
 - `on-chain/validators/agent_rule.test.ak`: unit tests for each check of the
@@ -150,6 +168,9 @@ just close agent-1                       # the owner takes everything back
   wrong agent key, frozen fleet, missing co-sign, fee underpaid, fee to the
   wrong address, one fee output for two vaults, fee values above the ceiling.
   It also closes a vault while the fee config is broken.
+- `mcp/test/mcp.integration.test.ts`: an MCP client calls the three tools
+  against a vault on the devnet: budget, a refill, a payment, a refill that
+  waits for the co-sign, and a payment refused past the budget.
 
 ## Upgrade path
 
@@ -173,9 +194,10 @@ A new protocol version is a new rule script that owners opt into.
   off-chain), unmodified. The agent rule follows the pattern of its
   `lovelace_spending_period_limit` script.
 - [MeshJS](https://meshjs.dev) 2.0.1, [Aiken](https://aiken-lang.org) stdlib and
-  fuzz, [Yaci DevKit](https://devkit.yaci.xyz), [Vite](https://vite.dev).
+  fuzz, [Yaci DevKit](https://devkit.yaci.xyz), [Vite](https://vite.dev), the
+  [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk).
 - Everything under `on-chain/lib/agent_vault`, `on-chain/validators/agent_rule*`,
-  `off-chain/src`, `off-chain/test`, `frontend/` and `spec/agent-vault.md` was
+  `off-chain/src`, `off-chain/test`, `frontend/`, `mcp/` and `spec/agent-vault.md` was
   written during the hackathon.
 
 ## Status
