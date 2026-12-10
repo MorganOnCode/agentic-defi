@@ -3,9 +3,7 @@
 //// plus registration and property tests over amounts.
 
 use agent_rule
-use agent_vault/rule.{
-  AgentRule, BudgetState, FeeConfig, max_floor, max_rate_bps,
-}
+use agent_vault/rule.{AgentRule, BudgetState, FeeConfig}
 use aiken/crypto.{VerificationKeyHash}
 use aiken/fuzz
 use aiken/interval.{Finite, Interval, IntervalBound}
@@ -315,6 +313,50 @@ test token_budget_vault_ada_cannot_leave() fail {
   )
 }
 
+const other_policy = #"d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+
+test other_token_in_ada_vault_stays() {
+  // A token deposited into an ADA vault is not budgeted, so it stays put.
+  run(
+    ada_rule(),
+    Spend {
+      ..ada_spend(),
+      held: assets.from_lovelace(200 * ada)
+        |> assets.add(other_policy, "NFT", 1),
+    },
+  )
+}
+
+test other_token_in_ada_vault_cannot_leave() fail {
+  run(
+    ada_rule(),
+    Spend {
+      ..ada_spend(),
+      held: assets.from_lovelace(200 * ada)
+        |> assets.add(other_policy, "NFT", 1),
+      payout: assets.from_lovelace(10 * ada)
+        |> assets.add(other_policy, "NFT", 1),
+    },
+  )
+}
+
+test other_token_in_token_vault_cannot_leave() fail {
+  run(
+    usdm_rule(),
+    Spend {
+      ..ada_spend(),
+      held: assets.from_lovelace(5 * ada)
+        |> assets.add(usdm_policy, usdm_name, 100_000_000)
+        |> assets.add(other_policy, "NFT", 1),
+      payout: assets.from_asset(usdm_policy, usdm_name, 10_000_000)
+        |> assets.add(other_policy, "NFT", 1),
+      fee: assets.from_asset(usdm_policy, usdm_name, 50_000),
+      fee_extra_ada: 1_200_000,
+      next: BudgetState { period: t0 / day * day + day, acc_spend: 10_050_000 },
+    },
+  )
+}
+
 // -------------------------------------------------- agent key and expiry
 
 test wrong_agent_key_rejected() fail {
@@ -445,23 +487,21 @@ test fee_tagged_to_another_vault_rejected() fail {
   run(ada_rule(), Spend { ..ada_spend(), fee_tag: tag(other_wallet_hash) })
 }
 
+// The ceilings are the spec's: 1% (100 basis points) and 1 ADA.
+
 test fee_rate_above_ceiling_refused() fail {
-  let cfg = FeeConfig { ..fee_config(), rate_bps: max_rate_bps + 1 }
+  let cfg = FeeConfig { ..fee_config(), rate_bps: 101 }
   run(ada_rule(), Spend { ..ada_spend(), fee_cfg: cfg })
 }
 
 test fee_floor_above_ceiling_refused() fail {
-  let cfg = FeeConfig { ..fee_config(), floor: max_floor + 1 }
+  let cfg = FeeConfig { ..fee_config(), floor: 1_000_001 }
   run(ada_rule(), Spend { ..ada_spend(), fee_cfg: cfg })
 }
 
 test fee_at_ceilings_accepted() {
   // 1% of 10 ADA is 0.1 ADA, below the 1 ADA floor; 1.2 ADA covers both.
-  let cfg = FeeConfig {
-    treasury: treasury(),
-    rate_bps: max_rate_bps,
-    floor: max_floor,
-  }
+  let cfg = FeeConfig { treasury: treasury(), rate_bps: 100, floor: 1_000_000 }
   run(ada_rule(), Spend { ..ada_spend(), fee_cfg: cfg })
 }
 
@@ -556,15 +596,26 @@ test unregister_out_of_band_rejected() fail {
 
 // ------------------------------------------------------- property tests
 
-/// Required fee on an ADA payout, worked out independently of the rule:
-/// the larger of the floor and the rate, rounded up.
+/// Required fee on an ADA payout, from the spec's definition: the least fee
+/// that is at least the floor and at least `rate_bps / 10_000` of the payout.
+/// Worked out with a remainder rather than the rule's rounding.
 fn expected_fee(payout: Int, cfg: FeeConfig) -> Int {
-  let rate = ( payout * cfg.rate_bps + 9_999 ) / 10_000
+  let scaled = payout * cfg.rate_bps
+  let rate = if scaled % 10_000 == 0 {
+    scaled / 10_000
+  } else {
+    scaled / 10_000 + 1
+  }
   if rate > cfg.floor {
     rate
   } else {
     cfg.floor
   }
+}
+
+/// Whether `fee` meets the spec's two inequalities on `payout`.
+fn fee_meets_spec(payout: Int, fee: Int, cfg: FeeConfig) -> Bool {
+  fee >= cfg.floor && fee * 10_000 >= payout * cfg.rate_bps
 }
 
 fn spend_paying(payout: Int, fee: Int, cfg: FeeConfig) -> Spend {
@@ -588,10 +639,10 @@ fn fee_case() -> Fuzzer<(Int, FeeConfig)> {
     fuzz.int_between(0, 500_000 * ada),
     fn(payout) {
       fuzz.and_then(
-        fuzz.int_between(0, max_rate_bps),
+        fuzz.int_between(0, 100),
         fn(rate_bps) {
           fuzz.map(
-            fuzz.int_between(0, max_floor),
+            fuzz.int_between(0, 1_000_000),
             fn(floor) {
               (payout, FeeConfig { treasury: treasury(), rate_bps, floor })
             },
@@ -604,7 +655,9 @@ fn fee_case() -> Fuzzer<(Int, FeeConfig)> {
 
 test prop_exact_fee_accepted(case via fee_case()) {
   let (payout, cfg) = case
-  run(big_rule(), spend_paying(payout, expected_fee(payout, cfg), cfg))
+  let fee = expected_fee(payout, cfg)
+  expect fee_meets_spec(payout, fee, cfg)
+  run(big_rule(), spend_paying(payout, fee, cfg))
 }
 
 test prop_fee_one_lovelace_short_rejected(case via fee_case()) fail {
@@ -614,6 +667,8 @@ test prop_fee_one_lovelace_short_rejected(case via fee_case()) fail {
     // Nothing is owed, so nothing can be short; fail to keep the property.
     fail
   } else {
+    // A fee that misses the spec's inequalities by one lovelace.
+    expect !fee_meets_spec(payout, fee - 1, cfg)
     run(big_rule(), spend_paying(payout, fee - 1, cfg))
   }
 }
@@ -635,6 +690,52 @@ test prop_period_total_never_exceeds_budget(case via over_budget_case()) fail {
       next: BudgetState {
         period,
         acc_spend: spent + payout + expected_fee(payout, fee_config()),
+      },
+    },
+  )
+}
+
+fn past_expiry_case() -> Fuzzer<Int> {
+  // How far past the key's expiry the validity interval ends, in ms.
+  fuzz.int_between(1, 30 * day)
+}
+
+test prop_spend_ending_after_expiry_rejected(late via past_expiry_case()) fail {
+  // The key expires `late` ms before the spend's validity ends.
+  let rule = AgentRule { ..ada_rule(), expires_at: t0 + 600_000 - late }
+  run(rule, ada_spend())
+}
+
+fn above_cosign_case() -> Fuzzer<Int> {
+  // A payout above the 20 ADA co-sign limit and within the 50 ADA budget
+  // once the 1.2 ADA fee is added.
+  fuzz.int_between(20 * ada + 1, 48 * ada)
+}
+
+test prop_spend_above_cosign_needs_owner(payout via above_cosign_case()) fail {
+  run(
+    ada_rule(),
+    Spend {
+      ..ada_spend(),
+      payout: assets.from_lovelace(payout),
+      next: BudgetState {
+        period: t0 / day * day + day,
+        acc_spend: payout + 1_200_000,
+      },
+    },
+  )
+}
+
+test prop_spend_above_cosign_with_owner_accepted(payout via above_cosign_case()) {
+  run(
+    ada_rule(),
+    Spend {
+      ..ada_spend(),
+      payout: assets.from_lovelace(payout),
+      signers: [agent, owner],
+      next: BudgetState {
+        period: t0 / day * day + day,
+        acc_spend: payout + 1_200_000,
       },
     },
   )

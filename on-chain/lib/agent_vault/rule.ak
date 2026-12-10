@@ -143,22 +143,27 @@ pub fn vault_values(self: Transaction, rule: AgentRule) -> (Assets, Assets) {
   (input, output)
 }
 
-/// The vault's net outflow of the budget asset.
-pub fn net_outflow(self: Transaction, rule: AgentRule) -> Int {
-  let (input, output) = vault_values(self, rule)
-  budget_quantity(input, rule) - budget_quantity(output, rule)
+/// Whether `policy`/`name` is the budget asset.
+fn is_budget(policy: PolicyId, name: AssetName, rule: AgentRule) -> Bool {
+  if rule.budget_policy == assets.ada_policy_id {
+    policy == assets.ada_policy_id
+  } else {
+    policy == rule.budget_policy && name == rule.budget_name
+  }
 }
 
-/// A token-budget vault's ADA is not budgeted, so an agent spend may not take
-/// any of it: the fee floor and the outputs' minimum ADA come from the agent's
-/// own float. An ADA budget already counts every lovelace.
-pub fn ada_kept(self: Transaction, rule: AgentRule) -> Bool {
-  if rule.budget_policy == assets.ada_policy_id {
-    True
-  } else {
-    let (input, output) = vault_values(self, rule)
-    assets.lovelace_of(output) >= assets.lovelace_of(input)
-  }
+/// Only the budget asset is limited, so an agent spend may not take anything
+/// else from the vault: not ADA from a token-budget vault (the fee floor and
+/// the outputs' minimum ADA come from the agent's float) and not other tokens
+/// deposited into any vault.
+pub fn others_kept(input: Assets, output: Assets, rule: AgentRule) -> Bool {
+  list.all(
+    assets.flatten(input),
+    fn(entry) {
+      let (policy, name, quantity) = entry
+      is_budget(policy, name, rule) || assets.quantity_of(output, policy, name) >= quantity
+    },
+  )
 }
 
 /// Rate part of the fee on `base`, rounded up so the treasury is never paid
@@ -242,7 +247,11 @@ pub fn validate_spend(
   )
   let fee = read_fee_config(self, rule)
   expect Some(fee_out) = fee_output(self.outputs, fee.treasury, wallet_hash)
-  let outflow = net_outflow(self, rule)
+  let (vault_in, vault_out) = vault_values(self, rule)
+  let outflow = budget_quantity(vault_in, rule) - budget_quantity(
+    vault_out,
+    rule,
+  )
   // The rate is charged on what leaves the vault besides the fee itself.
   let base = outflow - budget_quantity(fee_out.value, rule)
   let inclusive = self.validity_range.upper_bound.is_inclusive
@@ -271,7 +280,7 @@ pub fn validate_spend(
     same_period,
     period >= current.period,
     spent_before + outflow <= rule.max_spend,
-    ada_kept(self, rule),
+    others_kept(vault_in, vault_out, rule),
     next.period == period,
     next.acc_spend == spent_before + outflow,
   }
