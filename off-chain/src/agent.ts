@@ -2,6 +2,7 @@ import {
   type BuiltTx,
   core,
   deserializeDatum,
+  minCoin,
   networkConfig,
   output,
   resolveScriptHash,
@@ -99,7 +100,11 @@ export class AgentClient {
       onCosign?: (p: PendingCosign) => Promise<void>;
       /** Float, in budget units, the agent tops up to when it refills by itself. */
       floatTarget?: bigint;
-      /** Lovelace kept back in the float for network fees. */
+      /**
+       * Lovelace kept back in the float for the payment's network fee. By
+       * default, the fee of a 1,000-byte transaction at the current prices,
+       * well above a plain payment's.
+       */
       feeReserve?: bigint;
     } = {},
   ) {}
@@ -149,7 +154,13 @@ export class AgentClient {
    * owner; otherwise it is submitted at once.
    */
   async requestRefill(amount: bigint, fees?: FeeSnapshot): Promise<RefillResult> {
-    const { built, quote, validUntil } = await this.vault.prepareSpend(this.wallet, amount, { fees });
+    return this.sendRefill(amount, await this.vault.prepareSpend(this.wallet, amount, { fees }));
+  }
+
+  private async sendRefill(
+    amount: bigint,
+    { built, quote, validUntil }: { built: BuiltTx; quote: SpendQuote; validUntil: number },
+  ): Promise<RefillResult> {
     await built.sign();
     if (built.missing.some((k) => k.keyHash === this.vault.deployment.owner)) {
       const pending: PendingCosign = {
@@ -174,54 +185,72 @@ export class AgentClient {
   /**
    * Pay a seller `amount` of the budget asset from the float. When the float
    * is short, refill it first: at least the shortfall, up to `floatTarget`
-   * when the budget and the vault allow. Everything is priced from one read
-   * of the fee Settings and checked before anything is submitted: the budget
-   * left, the vault's balance, and the float's ADA for both network fees (the
-   * refill's is capped by the vault's `maxTxFee`). A refill that needs the
-   * owner's co-sign is queued through `onCosign` and returned; the payment
-   * waits for it.
+   * when the budget and the vault allow. Everything is checked before the
+   * refill is sent, so a refill that pays the protocol fee is never left
+   * without its payment: the seller's output (its network and, for ADA, the
+   * ledger minimum), the budget left, what the vault can pay without going
+   * below its own minimum ADA, and that the float covers the payment after
+   * the refill's actual network fee. The refill is priced from one read of
+   * the fee Settings. A refill that needs the owner's co-sign is queued
+   * through `onCosign` and returned; the payment waits for it.
    */
   async pay(to: string, amount: bigint, wait: (txHash: string) => Promise<void>): Promise<PayResult> {
-    const reserve = this.opts.feeReserve ?? 2_000_000n;
     const d = this.vault.deployment;
     const ada = this.unit === "lovelace";
+    const params = await this.vault.input.provider.fetchProtocolParameters(Number.NaN);
+    const payFee = this.opts.feeReserve ?? BigInt(params.minFeeA) * 1_000n + BigInt(params.minFeeB);
+    const net = networkConfig(this.vault.input.network);
+    if (!to.startsWith(net.networkId === 0 ? "addr_test1" : "addr1")) throw new Error(`${to} is not an address on this network`);
+    const payOut = output({ address: to, value: [{ unit: this.unit, quantity: amount.toString() }] });
+    const payMin = minCoin(payOut, { coinsPerUtxoSize: params.coinsPerUtxoSize });
+    if (ada && amount < payMin) throw new Error(`A payment of ${amount} lovelace is below the ledger minimum of ${payMin} for that output`);
+    // What the float must hold to send the payment: for ADA the amount and its
+    // network fee; for a token the amount, and in ADA the output's minimum and
+    // the network fee.
+    const needBudget = ada ? amount + payFee : amount;
+    const needLovelace = ada ? 0n : payMin + payFee;
     const float = await this.floatHoldings();
-    // After a refill the float has paid the refill's network fee (at most
-    // maxTxFee) and must still hold the payment and its network fee.
-    const refillFee = d.maxTxFee;
-    const neededBudget = ada ? amount + reserve + refillFee : amount;
     let refill: RefillResult | undefined;
-    if (float.budget < (ada ? amount + reserve : amount)) {
+    if (float.budget < needBudget || float.lovelace < needLovelace) {
+      if (!ada && float.lovelace < needLovelace) {
+        throw new Error(`The float holds ${float.lovelace} lovelace; a token payment needs ${needLovelace} for its output and network fee`);
+      }
       const fees = await this.vault.protocol.fetch();
-      const shortfall = neededBudget - float.budget;
-      const target = this.opts.floatTarget !== undefined && this.opts.floatTarget > float.budget
-        ? this.opts.floatTarget - float.budget
-        : 0n;
       const now = await chainTime(this.vault.input.provider);
       const v = await this.vault.read();
       if (!v) throw new Error(`Vault ${d.name} is closed or not created`);
       const left = budgetLeft(d, v.state, now);
-      const fits = (q: SpendQuote) => q.outflow <= left && q.outflow <= v.balance;
-      let want = target > shortfall ? target : shortfall;
-      let quote = await this.vault.quote(want, {}, fees);
-      if (!fits(quote) && want !== shortfall) {
-        want = shortfall;
-        quote = await this.vault.quote(want, {}, fees);
+      // An ADA vault keeps its continuation's minimum ADA; a token vault's ADA
+      // never moves on a spend.
+      const keep = ada ? minCoin(output({ address: this.vault.address, value: v.utxo.output.amount, datum: { type: "inline", data: v.utxo.output.plutusData! } }), { coinsPerUtxoSize: params.coinsPerUtxoSize }) : 0n;
+      const spendable = v.balance - keep;
+      const fits = (q: SpendQuote) => q.outflow <= left && q.outflow <= spendable;
+      const target = this.opts.floatTarget !== undefined && this.opts.floatTarget > float.budget ? this.opts.floatTarget - float.budget : 0n;
+      // Build, then read the refill's real network fee and the float's ADA
+      // after it; grow a short refill once by what it lacks.
+      const attempt = async (want: bigint) => {
+        const quote = await this.vault.quote(want, {}, fees);
+        if (!fits(quote)) return null;
+        const prepared = await this.vault.prepareSpend(this.wallet, want, { fees });
+        const floatAfter = {
+          budget: float.budget + want - (ada ? prepared.built.fee + prepared.quote.floatLovelace : 0n),
+          lovelace: float.lovelace - (ada ? 0n : prepared.built.fee + prepared.quote.floatLovelace),
+        };
+        return { want, prepared, lack: { budget: needBudget - floatAfter.budget, lovelace: needLovelace - floatAfter.lovelace } };
+      };
+      const shortfall = needBudget - float.budget + (ada ? payFee : 0n);
+      let a = target > shortfall ? await attempt(target) : null;
+      if (!a || a.lack.budget > 0n || a.lack.lovelace > 0n) a = await attempt(shortfall > 0n ? shortfall : 1n);
+      if (a && a.lack.budget > 0n && ada) a = await attempt(a.want + a.lack.budget);
+      if (!a) {
+        throw new Error(`The refill this payment needs exceeds the budget left this period (${left}) or what the vault can pay (${spendable})`);
       }
-      if (!fits(quote)) {
-        throw new Error(
-          `A refill of ${want} ${this.unit} plus its fee (${quote.feeFromVault}) exceeds the budget left this period (${left}) or the vault's balance (${v.balance})`,
-        );
+      if (a.lack.budget > 0n || a.lack.lovelace > 0n) {
+        throw new Error(`After the refill the float would still lack ${a.lack.budget} ${this.unit} and ${a.lack.lovelace} lovelace for this payment`);
       }
-      const floatAdaNeeded = refillFee + (ada ? 0n : quote.floatLovelace + reserve);
-      if (float.lovelace < floatAdaNeeded) {
-        throw new Error(`The float holds ${float.lovelace} lovelace; the refill and payment need ${floatAdaNeeded} for network fees and the fee output`);
-      }
-      refill = await this.requestRefill(want, fees);
+      refill = await this.sendRefill(a.want, a.prepared);
       if (refill.status === "needs-cosign") return { status: "needs-cosign", pending: refill.pending };
       await wait(refill.txHash);
-    } else if (!ada && float.lovelace < reserve) {
-      throw new Error(`The float needs ${reserve} lovelace for the network fee; it holds ${float.lovelace}`);
     }
     const built: BuiltTx = await new TxBuilder({
       network: this.vault.input.network,
@@ -289,6 +318,8 @@ export async function verifyPending(vault: Vault, pending: PendingCosign, now: n
   if (tx.getId() !== pending.txHash || pending.id !== pending.txHash) problems.push("the transaction hash does not match the request");
   if (pending.vault !== d.name) problems.push(`the request names vault ${pending.vault}, not ${d.name}`);
   if (pending.unit !== unit) problems.push("the request's budget unit is not this vault's");
+  // A queued refill goes to the agent's registered float, never elsewhere.
+  if (pending.to !== d.float) problems.push("the request pays somewhere other than the agent's float");
 
   // Validity: live now, and no longer than the request says.
   const slots = net.slotConfig;
@@ -349,7 +380,9 @@ export async function verifyPending(vault: Vault, pending: PendingCosign, now: n
   const tag = `581c${vault.walletHash}`;
   const feeOuts = body.outputs.filter((o, i) => o.address === fee.treasury && inlineDatums[i] === tag);
   if (feeOuts.length !== 1 || quantityIn(feeOuts[0]!.value, unit) !== BigInt(pending.fee)) problems.push(`it does not pay the treasury exactly the ${pending.fee} ${unit} fee in one tagged output`);
-  const payouts = body.outputs.filter((o) => o.address === pending.to && quantityIn(o.value, unit) === BigInt(pending.amount));
+  const payouts = body.outputs.filter(
+    (o) => o !== cont && !feeOuts.includes(o) && o.address === pending.to && quantityIn(o.value, unit) === BigInt(pending.amount),
+  );
   if (payouts.length === 0) problems.push(`it has no output paying ${pending.to} exactly ${pending.amount} ${unit}`);
   for (const o of body.outputs) {
     if (o === cont || feeOuts.includes(o) || o === payouts[0] || o.address === d.float) continue;
@@ -385,8 +418,13 @@ export async function cosignAndSubmit(
   ownerWallet: { signTx(tx: string, partial?: boolean): Promise<string>; submitTx(tx: string): Promise<string> },
   vault: Vault,
   pending: PendingCosign,
+  selectedId: string = pending.id,
 ): Promise<string> {
   const problems = await verifyPending(vault, pending, await chainTime(vault.input.provider));
+  // The request the owner picked must be the transaction they sign: the id
+  // inside a queue file is the agent's word, the transaction's own hash is not.
+  const txId = core.deserializeTx(pending.partialTx).getId();
+  if (selectedId !== txId) problems.push(`the selected request ${selectedId} is not the transaction ${txId}`);
   if (problems.length > 0) throw new Error(`Refusing to co-sign: ${problems.join("; ")}`);
   const signed = await ownerWallet.signTx(pending.partialTx, true);
   return ownerWallet.submitTx(signed);

@@ -1,4 +1,4 @@
-import { type Asset, networkConfig, type UTxO } from "@meshsdk/core";
+import { type Asset, deserializeAddress, networkConfig, type UTxO } from "@meshsdk/core";
 
 import { unitOf, type Vault } from "./vault.js";
 
@@ -20,7 +20,10 @@ export type VaultSpend = {
   /**
    * Where the payout went: the addresses paid besides the vault, the fee
    * output and the float; the float alone when nothing else was paid (a
-   * refill). Amounts are left out: the outputs also carry the float's change.
+   * refill). Empty when that cannot be told: when the transaction also pays a
+   * script address or the treasury besides this vault's own outputs, as a
+   * joint spend of two vaults does. Amounts are left out: the outputs also
+   * carry the float's change.
    */
   recipients: string[];
   /** The protocol fee: the tagged treasury output's holding of the budget unit. */
@@ -74,6 +77,7 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
     const fee = quantity(feeOut.output.amount, unit);
     const paid = [...new Set(outputs.filter((u) => u !== feeOut && u !== after).map((u) => u.output.address))];
     const others = paid.filter((a) => a !== float && a !== vault.address);
+    const ambiguous = others.some((a) => a === treasury || isScriptAddress(a));
     const slot = Number(tx.slot);
     spends.push({
       txHash: tx.hash,
@@ -81,12 +85,21 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
       unit,
       outflow,
       payout: outflow - fee,
-      recipients: others.length > 0 ? others : paid.filter((a) => a === float),
+      recipients: ambiguous ? [] : others.length > 0 ? others : paid.filter((a) => a === float),
       fee,
       feeCarrierLovelace: unit === "lovelace" ? 0n : quantity(feeOut.output.amount, "lovelace"),
     });
   }
   return spends;
+}
+
+function isScriptAddress(address: string): boolean {
+  try {
+    return deserializeAddress(address).scriptHash !== "";
+  } catch {
+    // Byron and other addresses Mesh cannot split are not vaults.
+    return false;
+  }
 }
 
 /** Fees paid by a list of spends, summed by budget unit. */
