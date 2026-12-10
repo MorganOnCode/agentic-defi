@@ -172,7 +172,7 @@ forwarder approves only a claim that puts all of it there. ADA vaults only.
 just drip-init agent-1          # register agent-1's forwarder, once
 just drip-lock agent-1 300 30   # 300 ADA vesting into agent-1 over 30 days
 just drip-crank agent-1         # any wallet moves what has vested (here the protocol's)
-just drip-status agent-1        # each lock: forwarded, claimable now, still locked
+just drip-status agent-1        # each lock: scheduled, releasable now, still locked
 ```
 
 The treasury signs once per lock and the vault holds only what has vested. A

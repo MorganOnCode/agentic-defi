@@ -75,7 +75,17 @@ export function queueRow(id: string, text: string): QueueRow {
   if (!vault || typeof p.amount !== "string" || !/^[0-9]+$/.test(p.amount) || typeof p.fee !== "string" || !/^[0-9]+$/.test(p.fee)) {
     return { id, vault, problem: "malformed amounts" };
   }
-  if (typeof p.validUntil !== "number" || !Number.isFinite(p.validUntil)) return { id, vault, problem: "malformed expiry" };
+  if (typeof p.unit !== "string" || !(p.unit === "lovelace" || /^[0-9a-f]{56}(?:[0-9a-f]{2}){0,32}$/.test(p.unit))) {
+    return { id, vault, problem: "malformed asset unit" };
+  }
+  if (typeof p.to !== "string" || p.to === "" || typeof p.partialTx !== "string" || !/^[0-9a-f]+$/.test(p.partialTx)) {
+    return { id, vault, problem: "missing destination or transaction" };
+  }
+  // A finite number can still be past what a Date holds (8.64e15 ms), and
+  // formatting it would throw for the whole list.
+  if (typeof p.validUntil !== "number" || !Number.isInteger(p.validUntil) || Math.abs(p.validUntil) > 8_640_000_000_000_000) {
+    return { id, vault, problem: "malformed expiry" };
+  }
   return { id, request: p as PendingCosign, vault };
 }
 

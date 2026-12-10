@@ -497,12 +497,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     if (locks.length === 0) return console.log(`No active drip lock names ${name}'s forwarder (${drip.hash}).`);
     const s = dripSummary(locks, now);
     console.log(
-      `Active locks: ${s.locks}, ${ada(s.total)} scheduled; ${ada(s.forwarded)} already forwarded from them.\n` +
+      `Active locks: ${s.locks}, holding ${ada(s.locked)}.\n` +
         `Vested and ready: ${ada(s.ready)} (the next crank moves ${ada(s.nextCrank)}); not yet releasable: ${ada(s.waiting)}, until ${new Date(s.lastEnd).toISOString()}.`,
     );
     for (const l of locks) {
       console.log(
-        `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(l.total)} from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
+        `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(l.total)} scheduled from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
           `still locked ${ada(l.locked)}, releasable now ${ada(releasable(l, now))}`,
       );
     }

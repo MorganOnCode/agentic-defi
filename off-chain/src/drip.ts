@@ -54,38 +54,52 @@ type PlutusJson = {
   list?: PlutusJson[];
 };
 
-function credentialOf(json: PlutusJson | undefined): VestingDatum["beneficiary"] | null {
-  const hash = json?.fields?.[0]?.bytes;
-  const kind = json?.constructor === undefined ? null : Number(json.constructor);
-  if (hash === undefined || (kind !== 0 && kind !== 1)) return null;
-  return kind === 1 ? { kind: "script", hash } : { kind: "key", hash };
+/** Constr `tag` with exactly `arity` fields, or null. */
+function constr(json: PlutusJson | undefined, tag: number, arity: number): PlutusJson[] | null {
+  const fields = json?.fields;
+  if (json?.constructor === undefined || Number(json.constructor) !== tag || !fields || fields.length !== arity) return null;
+  return fields;
 }
 
-/** A vesting datum from its CBOR, or null when the bytes are not a complete one. */
+function credentialOf(json: PlutusJson | undefined): VestingDatum["beneficiary"] | null {
+  const tag = json?.constructor === undefined ? null : Number(json.constructor);
+  if (tag !== 0 && tag !== 1) return null;
+  const hash = constr(json, tag, 1)?.[0]?.bytes;
+  if (hash === undefined || !/^[0-9a-f]{56}$/.test(hash)) return null;
+  return tag === 1 ? { kind: "script", hash } : { kind: "key", hash };
+}
+
+/** The most a Date holds, in ms either side of the epoch. */
+const MAX_DATE_MS = 8_640_000_000_000_000n;
+
+/** A POSIX ms time as a number, or null when JavaScript cannot represent it as a date. */
+function timeOf(json: PlutusJson | undefined): number | null {
+  if (json?.int === undefined) return null;
+  const t = BigInt(json.int);
+  return t < -MAX_DATE_MS || t > MAX_DATE_MS ? null : Number(t);
+}
+
+/**
+ * A vesting datum from its CBOR, or null when the bytes are not one in the
+ * library's exact layout (constructors and field counts as in its datum.js)
+ * with dates JavaScript can represent.
+ */
 export function decodeVestingDatum(cbor: string): VestingDatum | null {
   try {
-    const json = deserializeDatum<PlutusJson>(cbor);
-    const [beneficiary, locker, vesting, start, end, recovery] = json.fields ?? [];
+    const fields = constr(deserializeDatum<PlutusJson>(cbor), 0, 6);
+    if (!fields) return null;
+    const [beneficiary, locker, vesting, start, end, recovery] = fields;
     const b = credentialOf(beneficiary);
     const l = credentialOf(locker);
-    if (!b || !l || !vesting?.list || start?.int === undefined || end?.int === undefined || recovery?.int === undefined) {
-      return null;
+    const [startTime, endTime, recoveryTime] = [timeOf(start), timeOf(end), timeOf(recovery)];
+    if (!b || !l || !vesting?.list || startTime === null || endTime === null || recoveryTime === null) return null;
+    const assets: VestingDatum["vesting"] = [];
+    for (const a of vesting.list) {
+      const [policy, name, total] = constr(a, 0, 3) ?? [];
+      if (policy?.bytes === undefined || name?.bytes === undefined || total?.int === undefined) return null;
+      assets.push({ policyId: policy.bytes, assetName: name.bytes, total: BigInt(total.int) });
     }
-    const assets = vesting.list.map((a) => {
-      const [policy, name, total] = a.fields ?? [];
-      return policy?.bytes === undefined || name?.bytes === undefined || total?.int === undefined
-        ? null
-        : { policyId: policy.bytes, assetName: name.bytes, total: BigInt(total.int) };
-    });
-    if (assets.some((a) => a === null)) return null;
-    return {
-      beneficiary: b,
-      locker: l,
-      vesting: assets as VestingDatum["vesting"],
-      startTime: Number(start.int),
-      endTime: Number(end.int),
-      recoveryTime: Number(recovery.int),
-    };
+    return { beneficiary: b, locker: l, vesting: assets, startTime, endTime, recoveryTime };
   } catch {
     return null;
   }
@@ -126,15 +140,16 @@ export function releasable(lock: DripLock, now: number): bigint {
 
 /**
  * The figures of a vault's active locks at `now`, as the CLI and the console
- * show them. A fully claimed lock leaves no output, so these cover the locks
- * still open, not the drip's whole history.
+ * show them, all read from the locks' current balances. What the drip has
+ * already forwarded is not among them: a lock's datum says what was
+ * scheduled, not what was deposited (a lock can start short, and a split
+ * repeats the schedule on each part), and a fully claimed lock leaves no
+ * output.
  */
 export type DripSummary = {
   locks: number;
-  /** Lovelace scheduled in the active locks. */
-  total: bigint;
-  /** Lovelace those locks have already released into the vault. */
-  forwarded: bigint;
+  /** Lovelace in the active locks now. */
+  locked: bigint;
   /** Vested and releasable now, over all active locks. */
   ready: bigint;
   /** What one crank moves now: the most any one lock releases (a crank claims one lock). */
@@ -146,22 +161,18 @@ export type DripSummary = {
 };
 
 export function dripSummary(locks: DripLock[], now: number): DripSummary {
-  let total = 0n;
-  let forwarded = 0n;
+  let locked = 0n;
   let ready = 0n;
   let nextCrank = 0n;
-  let waiting = 0n;
   let lastEnd = 0;
   for (const l of locks) {
     const r = releasable(l, now);
-    total += l.total;
-    forwarded += l.total > l.locked ? l.total - l.locked : 0n;
+    locked += l.locked;
     ready += r;
-    waiting += l.locked - r;
     if (r > nextCrank) nextCrank = r;
     if (l.datum.endTime > lastEnd) lastEnd = l.datum.endTime;
   }
-  return { locks: locks.length, total, forwarded, ready, nextCrank, waiting, lastEnd };
+  return { locks: locks.length, locked, ready, nextCrank, waiting: locked - ready, lastEnd };
 }
 
 /** Every UTxO at the public vesting address: read once and shared by every vault's drip. */
@@ -212,6 +223,13 @@ export class Drip {
    * could move the lock's ADA until that recovery time.
    */
   async lock(payer: TxWallet, lovelace: bigint, startTime: number, endTime: number, recoveryTime: number, locker: string): Promise<BuiltTx> {
+    // The same bounds dripLockOf accepts: a lock outside them would hold ADA
+    // the client never shows or cranks (lockParts pads even a zero schedule).
+    if (lovelace <= 0n) throw new Error("A drip lock must schedule more than 0 ADA");
+    const dated = [startTime, endTime, recoveryTime].every((t) => Number.isInteger(t) && Math.abs(t) <= Number(MAX_DATE_MS));
+    if (!dated || !(startTime < endTime && endTime < recoveryTime)) {
+      throw new Error("A drip lock needs dated times with start < end < recovery");
+    }
     if (!(await this.vault.read())) {
       throw new Error(`Vault ${this.vault.deployment.name} is closed: a drip lock could not reach it`);
     }

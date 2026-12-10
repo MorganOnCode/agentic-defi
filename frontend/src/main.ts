@@ -20,6 +20,7 @@ import {
   type PendingCosign,
   periodEnd,
   ProtocolFee,
+  queueRow,
   vestingUtxos,
   trailCsv,
   trailFileName,
@@ -173,9 +174,11 @@ async function agentCard(
 }
 
 /**
- * The vault's vesting drip, from its active locks: what they have forwarded,
- * what is ready now and what the next crank moves (a crank claims one lock),
- * and what is not releasable yet. Filled in once the shared read of the
+ * The vault's vesting drip, from its active locks: what they hold, what is
+ * ready now and what the next crank moves (a crank claims one lock), and what
+ * is not releasable yet. The move's amount is an estimate from this reading;
+ * the crank re-reads the chain, and the operator confirms the amount it built
+ * before the wallet is asked to sign. Filled in once the shared read of the
  * vesting address returns, so it never holds up the rest of the page; any
  * connected wallet may crank, paying only the network fee.
  */
@@ -190,14 +193,19 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
         return;
       }
       const s = dripSummary(locks, now);
-      const button = h("button", { type: "button" }, `Move ${ada(s.nextCrank)} into the vault`);
+      const button = h("button", { type: "button" }, `Move about ${ada(s.nextCrank)} into the vault`);
       if (s.nextCrank === 0n) button.setAttribute("disabled", "");
       button.addEventListener("click", async () => {
         if (!wallet) return say("Connect a wallet first: any wallet may move a drip; it pays the network fee.");
         button.setAttribute("disabled", "");
         try {
           const { built, amount } = await drip.crank(wallet.api);
-          say("Sign the drip in your wallet…");
+          if (!confirm(`This move transfers ${ada(amount)} from a drip lock into ${vault.deployment.name}. You pay only the network fee. Sign it?`)) {
+            say("Drip move cancelled before signing.");
+            button.removeAttribute("disabled");
+            return;
+          }
+          say(`Sign the move of ${ada(amount)} in your wallet…`);
           await built.sign();
           await built.submit();
           say(`Moved ${ada(amount)} into ${vault.deployment.name}: ${short(built.txHash)}. Refresh once it is in a block.`);
@@ -211,8 +219,8 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
         h(
           "dl",
           {},
-          h("dt", {}, "Forwarded from them"),
-          h("dd", {}, `${ada(s.forwarded)} of ${ada(s.total)}`),
+          h("dt", {}, "Held in them"),
+          h("dd", {}, ada(s.locked)),
           h("dt", {}, "Ready to move"),
           h("dd", { class: s.ready > 0n ? "strong" : "" }, s.locks > 1 ? `${ada(s.ready)} (${ada(s.nextCrank)} in the next move)` : ada(s.ready)),
           h("dt", {}, "Not yet releasable"),
@@ -321,8 +329,10 @@ async function pendingPanel(d: DeploymentRecord, now: number): Promise<HTMLEleme
   }
   for (const item of items) {
     try {
-      if (!item.request) throw new Error(item.error ?? "unreadable");
-      card.append(pendingRow(d, item.file, item.request, now));
+      // The same per-row check the CLI and the agent's MCP server apply.
+      const row = item.request === undefined ? undefined : queueRow(item.file, JSON.stringify(item.request));
+      if (!row?.request) throw new Error(row?.problem ?? item.error ?? "unreadable");
+      card.append(pendingRow(d, item.file, row.request, now));
     } catch (err) {
       card.append(
         h("div", { class: "row" }, h("span", { class: "bad" }, `Request ${short(item.file)} is malformed and cannot be signed: ${(err as Error).message}`)),

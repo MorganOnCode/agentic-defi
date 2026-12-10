@@ -1,8 +1,8 @@
-import { serializeData, type UTxO } from "@meshsdk/core";
+import { mConStr0, mConStr1, serializeData, type UTxO } from "@meshsdk/core";
 import { vestingDatumToData, type VestingDatum } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
-import { DRIP_MIN_CONTINUATION, dripLockOf, type DripLock, dripSummary, releasable } from "./drip.js";
+import { decodeVestingDatum, DRIP_MIN_CONTINUATION, dripLockOf, type DripLock, dripSummary, releasable } from "./drip.js";
 
 // The drip's quote: what a crank actually releases (the continuation is padded
 // up to the library's 1.5 ADA minimum), which public vesting outputs count as
@@ -75,17 +75,47 @@ describe("dripLockOf", () => {
   });
 });
 
+describe("decodeVestingDatum", () => {
+  // The library's layout: VestingDatum = Constr 0 [beneficiary, locker,
+  // [Constr 0 [policy, name, total]], start, end, recovery], credentials
+  // Constr 0 [key hash] or Constr 1 [script hash].
+  const cred = (tag: 0 | 1, hash: string) => (tag === 0 ? mConStr0([hash]) : mConStr1([hash]));
+  const encode = (over: { tag?: 0 | 1; asset?: unknown; times?: (number | bigint)[]; extra?: unknown[] } = {}) => {
+    const fields = [
+      cred(1, FORWARDER),
+      cred(0, "0e".repeat(28)),
+      [over.asset ?? mConStr0(["", "", 10_000_000])],
+      ...(over.times ?? [0, 100_000, 200_000]),
+      ...(over.extra ?? []),
+    ];
+    return serializeData((over.tag === 1 ? mConStr1 : mConStr0)(fields), "Mesh");
+  };
+
+  it("reads a datum in the library's layout", () => {
+    expect(decodeVestingDatum(encode())).toEqual(datum());
+  });
+
+  it("refuses other constructors, field counts and undated times", () => {
+    expect(decodeVestingDatum(encode({ tag: 1 }))).toBeNull();
+    expect(decodeVestingDatum(encode({ extra: [0] }))).toBeNull();
+    expect(decodeVestingDatum(encode({ asset: mConStr1(["", "", 10_000_000]) }))).toBeNull();
+    expect(decodeVestingDatum(encode({ asset: mConStr0(["", "", 10_000_000, 0]) }))).toBeNull();
+    // 8.64e15 ms is the last moment a JavaScript Date holds; one more cannot be shown.
+    expect(decodeVestingDatum(encode({ times: [0, 100_000, 8_640_000_000_000_001n] }))).toBeNull();
+    expect(decodeVestingDatum(encode({ times: [0, 100_000, 8_640_000_000_000_000n] }))?.recoveryTime).toBe(8_640_000_000_000_000);
+  });
+});
+
 describe("dripSummary", () => {
   it("counts each active lock once and names what the next single crank moves", () => {
     const now = 60_000;
-    // A: 10 ADA, 4 ADA already forwarded at 40%; at 60% 2 ADA more is ready.
-    // B: 30 ADA over a longer schedule, nothing forwarded; at 60% of 0..200000, 9 ADA is ready.
+    // A: 10 ADA scheduled, 6 ADA left in it after a claim at 40%; at 60% 2 ADA more is ready.
+    // B: 30 ADA over a longer schedule, all still held; at 60% of 0..200000, 9 ADA is ready.
     const a = lockOf(datum(), 6n * ADA, 0);
     const b = lockOf(datum({ vesting: [{ policyId: "", assetName: "", total: 30n * ADA }], endTime: 200_000, recoveryTime: 300_000 }), 30n * ADA, 1);
     expect(dripSummary([a, b], now)).toEqual({
       locks: 2,
-      total: 40n * ADA,
-      forwarded: 4n * ADA,
+      locked: 36n * ADA,
       ready: 11n * ADA,
       nextCrank: 9n * ADA,
       waiting: 25n * ADA,
