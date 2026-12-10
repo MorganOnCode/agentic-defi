@@ -4,6 +4,7 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, ScriptEvaluationError
 
 import { AgentClient, cosignAndSubmit, floatHoldings, isPendingId, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
+import { trailCsv, trailRows, vaultSpends } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
   type ChainProvider,
@@ -275,6 +276,23 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     d.vaults = d.vaults.map((v) => (v.name === name ? deployment : v));
     logTx(d, `vault ${name} limits changed`, hash);
     console.log(`Vault ${name}: ${showBudget(next, next.maxSpend)} a period, co-sign above ${showBudget(next, next.cosignAbove)}, key until ${new Date(next.expiresAt).toISOString()}`);
+  },
+
+  /**
+   * trail <name> [dir]: the vault's disbursement trail, every confirmed spend
+   * read from the chain, written as trail-<name>.csv and trail-<name>.json
+   * (default directory: trails/<network>).
+   */
+  async trail(c, [name, dir]) {
+    if (!name) throw new Error("usage: trail <name> [dir]");
+    const d = record(c);
+    const vault = vaultOf(c, d, name);
+    const rows = trailRows(name, await vaultSpends(vault, d.protocol.treasury));
+    const out = dir ?? `trails/${deploymentName(c.env)}`;
+    mkdirSync(out, { recursive: true });
+    writeFileSync(`${out}/trail-${name}.csv`, trailCsv(rows));
+    writeFileSync(`${out}/trail-${name}.json`, `${JSON.stringify(rows, null, 2)}\n`);
+    console.log(`${rows.length} spend(s) of ${name} written to ${out}/trail-${name}.csv and .json`);
   },
 
   async status(c) {

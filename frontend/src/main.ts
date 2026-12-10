@@ -18,6 +18,8 @@ import {
   type PendingCosign,
   periodEnd,
   ProtocolFee,
+  trailCsv,
+  trailRows,
   unitOf,
   Vault,
   type VaultDeployment,
@@ -28,7 +30,7 @@ import {
 
 import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPartial } from "./wallet";
 
-// The operator console: what each agent may still spend and what it could lose,
+// The treasury console: what each agent may still spend and what it could lose,
 // the fleet freeze switch, refills waiting for the owner's co-sign, and the
 // protocol fees the treasury has earned. Reads the chain through the provider
 // key given in the root .env.local (Demeter or Blockfrost) or Koios's public API.
@@ -128,7 +130,16 @@ async function agentCard(d: DeploymentRecord, v: VaultDeployment, now: number, s
     );
   }
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
-  card.append(h("h4", {}, "Recent spends"), list);
+  // The disbursement trail: every confirmed spend, as the CLI's `just trail` writes it.
+  const download = h("button", { type: "button" }, "Download spend trail (CSV)");
+  if (spends.length === 0) download.setAttribute("disabled", "");
+  download.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([trailCsv(trailRows(v.name, spends))], { type: "text/csv" }));
+    const a = h("a", { href: url, download: `trail-${v.name}.csv` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  card.append(h("h4", {}, "Recent spends"), list, download);
   return card;
 }
 

@@ -34,3 +34,5 @@ blueprint/plutus.json
 on-chain/plutus.json
 devnet/logs/
 devnet/yaci-cli.history
+# Spend trails the CLI exports (just trail)
+off-chain/trails/

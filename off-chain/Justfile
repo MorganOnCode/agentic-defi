@@ -57,6 +57,11 @@ fleet-init: _ready
 vault-create name budget period cosign expiry deposit *sellers: _ready
     npx tsx src/cli.ts vault-create {{name}} {{budget}} {{period}} {{cosign}} {{expiry}} {{deposit}} {{sellers}}
 
+# Export a vault's disbursement trail (every confirmed spend) as CSV and JSON
+# under trails/<network>/, or under dir.
+trail name *dir: _ready
+    npx tsx src/cli.ts trail {{name}} {{dir}}
+
 # Change a vault's limits (owner only): budget per period and co-sign amount
 # in its budget asset, optionally a new key lifetime (days) from now.
 vault-limits name budget cosign *expiry: _ready

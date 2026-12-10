@@ -1,6 +1,6 @@
 import { type Asset, deserializeAddress, networkConfig, type UTxO } from "@meshsdk/core";
 
-import { unitOf, type Vault } from "./vault.js";
+import { decodeBudgetState, unitOf, type Vault } from "./vault.js";
 
 // A vault's spend history, read back from the chain: the transactions that
 // took the vault's NFT-bearing output and left a smaller one, with what they
@@ -33,6 +33,17 @@ export type VaultSpend = {
    * minimum, paid by the agent's float; 0 for an ADA vault, whose fee is ADA.
    */
   feeCarrierLovelace: bigint;
+  /**
+   * The vault's spend counted in that period after this spend, read from the
+   * continuation's rule state; absent when the state was written by an
+   * earlier rule instance (before a limits change).
+   */
+  budgetUsed?: bigint;
+  /**
+   * Who signed, as the on-chain rule requires for it to be accepted: the
+   * agent always, and the owner too above the co-sign amount.
+   */
+  signers: ("agent" | "owner")[];
 };
 
 const quantity = (amount: Asset[], unit: string) =>
@@ -88,9 +99,20 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
       recipients: ambiguous ? [] : others.length > 0 ? others : paid.filter((a) => a === float),
       fee,
       feeCarrierLovelace: unit === "lovelace" ? 0n : quantity(feeOut.output.amount, "lovelace"),
+      budgetUsed: budgetUsedIn(after, vault.ruleHash),
+      signers: outflow > vault.deployment.cosignAbove ? ["agent", "owner"] : ["agent"],
     });
   }
   return spends;
+}
+
+function budgetUsedIn(u: UTxO, ruleHash: string): bigint | undefined {
+  try {
+    return u.output.plutusData ? decodeBudgetState(u.output.plutusData, ruleHash).accSpend : undefined;
+  } catch {
+    // Written by another rule instance: this one's state is not in it.
+    return undefined;
+  }
 }
 
 function isScriptAddress(address: string): boolean {
@@ -112,4 +134,42 @@ export function feesByAsset(spends: VaultSpend[]): Map<string, bigint> {
 /** The ADA that token-vault fee outputs carried to the treasury besides the fee. */
 export function feeCarrierLovelace(spends: VaultSpend[]): bigint {
   return spends.reduce((s, x) => s + x.feeCarrierLovelace, 0n);
+}
+
+// ------------------------------------------------------------ spend trail
+
+/** One row of a vault's disbursement trail, as the trail export writes it. */
+export type TrailRow = {
+  vault: string;
+  time: string;
+  transaction: string;
+  payee: string;
+  unit: string;
+  amount: string;
+  fee: string;
+  budgetUsed: string;
+  signedBy: string;
+};
+
+/** The trail rows of a vault's spends: every value as text, ready for CSV or JSON. */
+export function trailRows(vaultName: string, spends: VaultSpend[]): TrailRow[] {
+  return spends.map((s) => ({
+    vault: vaultName,
+    time: s.time === undefined ? "" : new Date(s.time).toISOString(),
+    transaction: s.txHash,
+    payee: s.recipients.length === 0 ? "joint spend" : s.recipients.join(" "),
+    unit: s.unit,
+    amount: s.payout.toString(),
+    fee: s.fee.toString(),
+    budgetUsed: s.budgetUsed === undefined ? "" : s.budgetUsed.toString(),
+    signedBy: s.signers.join("+"),
+  }));
+}
+
+const TRAIL_COLUMNS: (keyof TrailRow)[] = ["vault", "time", "transaction", "payee", "unit", "amount", "fee", "budgetUsed", "signedBy"];
+
+/** RFC 4180 CSV of trail rows, with a header line. */
+export function trailCsv(rows: TrailRow[]): string {
+  const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return [TRAIL_COLUMNS.join(","), ...rows.map((r) => TRAIL_COLUMNS.map((c) => cell(r[c])).join(","))].join("\r\n") + "\r\n";
 }
