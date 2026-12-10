@@ -139,6 +139,12 @@ export type VaultDeployment = {
    * fit in one transaction.
    */
   refs?: Record<string, ScriptRef>;
+  /**
+   * The agent key and float of each rule instance the vault used before a
+   * limits change, by the rule's script hash, so its history names who
+   * signed each earlier spend by the terms then in force.
+   */
+  earlier?: { rule: string; agent: string; float: string }[];
 };
 
 export type ScriptRef = { txHash: string; outputIndex: number };
@@ -1219,6 +1225,9 @@ export class Vault {
     if (walletHashOf(next, this.ctx) !== this.walletHash || next.name !== this.deployment.name) {
       throw new Error("Changing limits keeps the vault's name, seed and owner; create a new vault to change those");
     }
+    if (unitOf(next.budget) !== unitOf(this.deployment.budget)) {
+      throw new Error("Changing limits keeps the vault's budget asset; create a new vault to budget another asset");
+    }
     const refs = this.deployment.refs;
     if (!refs?.[this.walletHash]) {
       throw new Error("Publish the vault's reference scripts first: the change is too large with the wallet script attached");
@@ -1243,7 +1252,9 @@ export class Vault {
     // keeps only those of scripts still in use.
     const built = await this.builder().build(withReferenceScripts(parts, refs), { payer: ownerWallet });
     const kept = Object.fromEntries(Object.entries(refs).filter(([h]) => newHashes.has(h) || h === this.walletHash));
-    return { built, deployment: { ...next, refs: kept } };
+    const d = this.deployment;
+    const earlier = hashOf(ns.rule) === this.ruleHash ? d.earlier : [...(d.earlier ?? []), { rule: this.ruleHash, agent: d.agent, float: d.float }];
+    return { built, deployment: { ...next, refs: kept, ...(earlier ? { earlier } : {}) } };
   }
 
   /** Close the vault: burn its NFT, unregister its scripts, owner takes all. */

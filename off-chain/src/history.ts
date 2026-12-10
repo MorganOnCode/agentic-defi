@@ -52,19 +52,17 @@ export type VaultSpend = {
    */
   budgetUsed?: bigint;
   /**
-   * Who signed: "agent" and "owner" for this vault's keys, "other" for any
-   * other key; "unknown" when the provider returned neither the transaction
-   * nor its required signers. Read as `signedFrom` says.
+   * Who signed, from the transaction's key witnesses: "agent" for the agent
+   * key of the rule instance in force at that spend, "owner", and "other" for
+   * any other key; "unknown" when the provider did not return the
+   * transaction's bytes or the record does not know that rule instance.
    */
   signedBy: ("agent" | "owner" | "other")[] | "unknown";
   /**
-   * "witnesses": every key witness of the transaction itself. "required
-   * signers": the keys its body requires, from a provider that serves the
-   * transaction's record but not its bytes; the ledger accepts a transaction only
-   * when each of those keys witnessed it, so each did sign, but a key that
-   * signed without being required is not seen. Absent with "unknown".
+   * "witnesses" when `signedBy` was read from the transaction's own key
+   * witnesses; absent with "unknown".
    */
-  signedFrom?: "witnesses" | "required signers";
+  signedFrom?: "witnesses";
 };
 
 /** A vault's spends and whether the reading could be checked as complete. */
@@ -84,43 +82,39 @@ export function feeTagCbor(walletHash: string): string {
   return `581c${walletHash}`;
 }
 
-/**
- * A confirmed transaction's CBOR, from a provider that serves it: the
- * Blockfrost-shaped `txs/{hash}/cbor` (Blockfrost, Yaci Store) or Koios's
- * `tx_cbor`. Accepted only when it hashes to `hash`, so a provider cannot
- * substitute another transaction. Undefined when no route answers.
- */
 /** What the history needs from one transaction beyond its outputs. */
-type TxRead = { inputs: { txHash: string; index: number }[]; signers?: string[]; signedFrom?: "witnesses" | "required signers" };
+type TxRead = { inputs: { txHash: string; index: number }[]; signers?: string[] };
 
 /**
- * A transaction's inputs and signers: from its own bytes where the provider
- * serves them (Blockfrost, Koios), else from a Yaci store's transaction
- * record, which lists inputs (and a required signers field a Yaci DevKit
- * devnet leaves empty) but keeps no bytes or witnesses unless configured to.
- * Signers stay unread when neither is served.
+ * A transaction's inputs, and its key witnesses where the provider serves
+ * the transaction's own bytes (Blockfrost, Koios). A Yaci store keeps no
+ * bytes unless configured to, but its transaction record lists the inputs:
+ * there the signers stay unread, since a body's required signers are not
+ * every key that signed.
  */
 async function readTx(provider: IFetcher, hash: string): Promise<TxRead | undefined> {
   const cbor = await txCbor(provider, hash);
   if (cbor) {
     const inputs = core.deserializeTx(cbor).body().toCore().inputs.map((i) => ({ txHash: String(i.txId), index: Number(i.index) }));
-    return { inputs, signers: await signedKeyHashes(cbor), signedFrom: "witnesses" };
+    return { inputs, signers: await signedKeyHashes(cbor) };
   }
   try {
-    type YaciTx = { hash?: string; inputs?: { tx_hash: string; output_index: number }[]; required_signers?: string[] | null };
+    type YaciTx = { hash?: string; inputs?: { tx_hash: string; output_index: number }[] };
     const t = (await provider.get(`txs/${hash}`)) as YaciTx | undefined;
     if (t?.hash !== hash || !Array.isArray(t.inputs)) return undefined;
-    const inputs = t.inputs.map((i) => ({ txHash: i.tx_hash, index: Number(i.output_index) }));
-    // An agent spend always requires the agent's key, so an empty list is a
-    // field the store did not fill, not a transaction no key had to sign.
-    const required = t.required_signers ?? [];
-    return required.length > 0 ? { inputs, signers: required, signedFrom: "required signers" } : { inputs };
+    return { inputs: t.inputs.map((i) => ({ txHash: i.tx_hash, index: Number(i.output_index) })) };
   } catch {
     // Not a provider with that route.
     return undefined;
   }
 }
 
+/**
+ * A confirmed transaction's CBOR, from a provider that serves it: the
+ * Blockfrost-shaped `txs/{hash}/cbor` or Koios's `tx_cbor`. Accepted only
+ * when it hashes to `hash`, so a provider cannot substitute another
+ * transaction. Undefined when no route answers.
+ */
 async function txCbor(provider: IFetcher, hash: string): Promise<string | undefined> {
   const routes = [
     async () => ((await provider.get(`txs/${hash}/cbor`)) as { cbor?: string } | undefined)?.cbor,
@@ -147,54 +141,66 @@ export async function vaultSpends(vault: Vault, treasury: string): Promise<Vault
   return (await vaultHistory(vault, treasury)).spends;
 }
 
+/** The agent key and float of one rule instance a vault has used. */
+type Terms = { agent: string; float: string };
+
 /**
  * A vault's disbursement history, read from the chain. The vault is one
  * chain of outputs carrying its NFT; each transaction with an NFT output at
- * the vault is a link, and a link that pays an output at `treasury` whose
- * inline datum is exactly this vault's tag is an agent spend (creation,
- * deposits, limit changes and close pay no fee). Payments to the vault's
- * address without its NFT are not links.
+ * the vault is a link. A link is an agent spend when the vault output it
+ * made holds less of the budget asset than the one it spent and it pays an
+ * output at `treasury` whose inline datum is exactly this vault's tag.
+ * Creation, deposits and limit changes pay nothing out, and close leaves no
+ * link; payments to the vault's address without its NFT are not links.
  *
  * Each spend's outflow is the NFT output that transaction itself spent, read
  * from its inputs, less the NFT output it made; who signed comes from its key
- * witnesses, or its required signers where only those are served
- * (`readTx`). Without either reading the amounts and signers are left
- * unknown, never inferred. The reading is
- * complete only when every link's spent output is the link read before it,
- * every transaction came back with outputs, and the last link is the vault's
- * current output. A closed vault's end is not checked.
+ * witnesses (`readTx`), named by the agent key of the rule instance in force
+ * at that spend, today's or one the record keeps from before a limits
+ * change. What could not be read is left unknown, never inferred. The
+ * reading is complete only when the first link spends the vault's seed,
+ * every later link spends the link read before it, every read succeeded,
+ * and the last link is the vault's current output. A closed vault's end is
+ * not checked. A failed read ends the reading with what was read so far.
  */
 export async function vaultHistory(vault: Vault, treasury: string): Promise<VaultHistory> {
   const provider = vault.input.provider;
+  const d = vault.deployment;
   const gaps: string[] = [];
   const nft = vault.nftUnit;
-  const unit = unitOf(vault.deployment.budget);
-  const float = vault.deployment.float;
+  const unit = unitOf(d.budget);
   const tag = feeTagCbor(vault.walletHash);
   const slots = networkConfig(vault.input.network).slotConfig;
+  const seed = `${d.seedUtxo.txHash}#${d.seedUtxo.outputIndex}`;
+  const termsOf = (rule: string | undefined): Terms | undefined =>
+    rule === vault.ruleHash ? d : d.earlier?.find((t) => t.rule === rule);
   const holdsNft = (u: UTxO) => u.output.address === vault.address && quantity(u.output.amount, nft) === 1n;
-  const txs = (await provider.fetchAddressTxs(vault.address)).sort(
-    (a, b) => Number(a.slot) - Number(b.slot) || Number(a.index) - Number(b.index),
-  );
   const spends: VaultSpend[] = [];
   let prev: { ref: string; held: bigint } | undefined;
-  for (const tx of txs) {
-    const outputs = await provider.fetchUTxOs(tx.hash);
-    if (outputs.length === 0) gaps.push(`transaction ${tx.hash} came back without outputs`);
-    const after = outputs.find(holdsNft);
-    if (!after) continue;
-    const now = quantity(after.output.amount, unit);
-    const read = await readTx(provider, tx.hash);
-    // The NFT output this link spent, and what it held.
-    let before: bigint | undefined;
-    if (!read) {
-      gaps.push(`transaction ${tx.hash} could not be read in full: its amounts and signers are unknown`);
-    } else {
-      const inputs = read.inputs;
-      const spent = prev ? inputs.find((i) => `${i.txHash}#${i.index}` === prev!.ref) : undefined;
-      if (spent) before = prev!.held;
-      else {
-        for (const i of inputs) {
+  try {
+    const txs = (await provider.fetchAddressTxs(vault.address)).sort(
+      (a, b) => Number(a.slot) - Number(b.slot) || Number(a.index) - Number(b.index),
+    );
+    for (const tx of txs) {
+      const outputs = await provider.fetchUTxOs(tx.hash);
+      if (outputs.length === 0) gaps.push(`transaction ${tx.hash} came back without outputs`);
+      const after = outputs.find(holdsNft);
+      if (!after) continue;
+      const now = quantity(after.output.amount, unit);
+      const read = await readTx(provider, tx.hash);
+      // The NFT output this link spent, and what it held.
+      let before: bigint | undefined;
+      if (!read) {
+        gaps.push(`transaction ${tx.hash} could not be read in full: its amounts and signers are unknown`);
+      } else if (!prev) {
+        // The first link must be the creation, which spends the seed.
+        if (!read.inputs.some((i) => `${i.txHash}#${i.index}` === seed)) {
+          gaps.push(`the first transaction read, ${tx.hash}, is not the vault's creation: earlier history is missing`);
+        }
+      } else if (read.inputs.some((i) => `${i.txHash}#${i.index}` === prev!.ref)) {
+        before = prev.held;
+      } else {
+        for (const i of read.inputs) {
           const u = (await provider.fetchUTxOs(i.txHash, i.index)).find((x) => x.input.outputIndex === i.index);
           if (u && holdsNft(u)) {
             before = quantity(u.output.amount, unit);
@@ -202,60 +208,73 @@ export async function vaultHistory(vault: Vault, treasury: string): Promise<Vaul
             break;
           }
         }
-        // The first link mints the NFT and spends none; any later link must.
-        if (before === undefined && prev) gaps.push(`transaction ${tx.hash} spends no vault output read before it`);
+        if (before === undefined) gaps.push(`transaction ${tx.hash} spends no vault output read before it`);
       }
+      prev = { ref: `${after.input.txHash}#${after.input.outputIndex}`, held: now };
+      const feeOut = outputs.find((u) => u.output.address === treasury && u.output.plutusData === tag);
+      if (!feeOut) continue;
+      const outflow = before === undefined ? undefined : before - now;
+      // A tagged output beside a deposit or a limits change is not an agent spend.
+      if (outflow !== undefined && outflow <= 0n) continue;
+      const fee = quantity(feeOut.output.amount, unit);
+      const terms = termsOf(ruleIn(after));
+      if (!terms) gaps.push(`transaction ${tx.hash} ran under a rule instance this record does not know: its payee and signers are unknown`);
+      const paid = [...new Set(outputs.filter((u) => u !== feeOut && u !== after).map((u) => u.output.address))];
+      const others = paid.filter((a) => a !== terms?.float && a !== vault.address);
+      const ambiguous = !terms || others.some((a) => a === treasury || isScriptAddress(a));
+      const slot = Number(tx.slot);
+      spends.push({
+        txHash: tx.hash,
+        time: Number.isFinite(slot) && tx.slot !== "" ? slots.zeroTime + (slot - slots.zeroSlot) * slots.slotLength : undefined,
+        unit,
+        outflow,
+        payout: outflow === undefined ? undefined : outflow - fee,
+        recipients: ambiguous ? [] : others.length > 0 ? others : paid.filter((a) => a === terms.float),
+        fee,
+        feeCarrierLovelace: unit === "lovelace" ? 0n : quantity(feeOut.output.amount, "lovelace"),
+        budgetUsed: budgetUsedIn(after),
+        signedBy: read?.signers && terms ? signerRoles(read.signers, terms.agent, d.owner) : "unknown",
+        signedFrom: read?.signers && terms ? "witnesses" : undefined,
+      });
     }
-    prev = { ref: `${after.input.txHash}#${after.input.outputIndex}`, held: now };
-    const feeOut = outputs.find((u) => u.output.address === treasury && u.output.plutusData === tag);
-    if (!feeOut) continue;
-    const fee = quantity(feeOut.output.amount, unit);
-    const outflow = before === undefined ? undefined : before - now;
-    const paid = [...new Set(outputs.filter((u) => u !== feeOut && u !== after).map((u) => u.output.address))];
-    const others = paid.filter((a) => a !== float && a !== vault.address);
-    const ambiguous = others.some((a) => a === treasury || isScriptAddress(a));
-    const slot = Number(tx.slot);
-    spends.push({
-      txHash: tx.hash,
-      time: Number.isFinite(slot) && tx.slot !== "" ? slots.zeroTime + (slot - slots.zeroSlot) * slots.slotLength : undefined,
-      unit,
-      outflow,
-      payout: outflow === undefined ? undefined : outflow - fee,
-      recipients: ambiguous ? [] : others.length > 0 ? others : paid.filter((a) => a === float),
-      fee,
-      feeCarrierLovelace: unit === "lovelace" ? 0n : quantity(feeOut.output.amount, "lovelace"),
-      budgetUsed: budgetUsedIn(after),
-      signedBy: read?.signers ? signerRoles(read.signers, vault) : "unknown",
-      signedFrom: read?.signedFrom,
-    });
+    const current = await vault.read();
+    if (current && current.utxo.input.txHash !== prev?.ref.split("#")[0]) {
+      gaps.push("the vault's current output is not the last one read: the history is missing transactions");
+    }
+    if (!current) gaps.push("the vault is closed: the end of its history is not checked");
+  } catch (e) {
+    gaps.push(`the history could not be read to the end: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const current = await vault.read();
-  if (current && current.utxo.input.txHash !== prev?.ref.split("#")[0]) {
-    gaps.push("the vault's current output is not the last one read: the history is missing transactions");
-  }
-  if (!current) gaps.push("the vault is closed: the end of its history is not checked");
   return { spends, complete: gaps.length === 0, gaps };
 }
 
 /** The roles of the keys that signed a transaction. */
-function signerRoles(keys: string[], vault: Vault): ("agent" | "owner" | "other")[] {
-  const roles = keys.map((k): "agent" | "owner" | "other" => (k === vault.deployment.agent ? "agent" : k === vault.deployment.owner ? "owner" : "other"));
+function signerRoles(keys: string[], agent: string, owner: string): ("agent" | "owner" | "other")[] {
+  const roles = keys.map((k): "agent" | "owner" | "other" => (k === agent ? "agent" : k === owner ? "owner" : "other"));
   return [...new Set(roles)].sort((a, b) => ["agent", "owner", "other"].indexOf(a) - ["agent", "owner", "other"].indexOf(b));
 }
 
-/**
- * The spend count a vault output's datum holds: the first spender's entry,
- * as vaults list their rule first.
- */
-function budgetUsedIn(u: UTxO): bigint | undefined {
-  type Json = { fields?: Json[]; map?: { k: Json; v: Json }[]; bytes?: string; int?: number | bigint };
+type DatumJson = { fields?: DatumJson[]; map?: { k: DatumJson; v: DatumJson }[]; bytes?: string; int?: number | bigint };
+
+/** A vault output's datum as JSON, or undefined when it holds none Mesh can read. */
+function walletDatum(u: UTxO): DatumJson | undefined {
   try {
-    const acc = deserializeDatum<Json>(u.output.plutusData!).fields?.[0]?.map?.[0]?.v.fields?.[1]?.int;
-    return acc === undefined ? undefined : BigInt(acc);
+    return deserializeDatum<DatumJson>(u.output.plutusData!);
   } catch {
     // Not a wallet datum this client can read.
     return undefined;
   }
+}
+
+/** The script hash of a vault output's rule: its first spender, as vaults list their rule first. */
+function ruleIn(u: UTxO): string | undefined {
+  return walletDatum(u)?.fields?.[0]?.map?.[0]?.k.bytes;
+}
+
+/** The spend count a vault output's datum holds for its rule. */
+function budgetUsedIn(u: UTxO): bigint | undefined {
+  const acc = walletDatum(u)?.fields?.[0]?.map?.[0]?.v.fields?.[1]?.int;
+  return acc === undefined ? undefined : BigInt(acc);
 }
 
 function isScriptAddress(address: string): boolean {
@@ -294,7 +313,7 @@ export type TrailRow = {
   budgetUsed: string;
   /** e.g. "agent", "agent+owner", or "unknown". */
   signedBy: string;
-  /** "witnesses", "required signers" or empty: see `VaultSpend.signedFrom`. */
+  /** "witnesses", or empty when who signed is unknown. */
   signedFrom: string;
   /** "yes" when the whole history read was checked as complete, else "no". */
   historyComplete: string;
@@ -346,14 +365,27 @@ export function trailCsv(rows: TrailRow[]): string {
 }
 
 /**
+ * The trail export's file contents. The JSON always says whether the reading
+ * is complete. A CSV's completeness is on its rows, so with no rows from a
+ * reading that is not complete there is no CSV: it would look like a vault
+ * that verifiably paid nothing.
+ */
+export function trailFiles(vaultName: string, history: VaultHistory): { json: string; csv?: string } {
+  const rows = trailRows(vaultName, history);
+  const json = `${JSON.stringify({ vault: vaultName, complete: history.complete, gaps: history.gaps, rows }, null, 2)}\n`;
+  return rows.length === 0 && !history.complete ? { json } : { json, csv: trailCsv(rows) };
+}
+
+/**
  * A vault name as a file name part: letters, digits, dot, dash and underscore
  * only, so no separator survives and the file stays in the chosen directory.
- * A name that had to change also gets a short hash of the original, so two
- * names that change to the same text ("team A", "team_A") keep two files.
+ * A name that had to change also gets "~" and a short hash of the original,
+ * so two names that change to the same text ("team A", "team_A") keep two
+ * files, and no unchanged name, which cannot hold "~", takes either.
  */
 export function trailFileName(vaultName: string): string {
   const safe = vaultName.replace(/[^A-Za-z0-9._-]/g, "_");
-  return safe === vaultName ? `trail-${safe}` : `trail-${safe}-${fnv1a(vaultName)}`;
+  return safe === vaultName ? `trail-${safe}` : `trail-${safe}~${fnv1a(vaultName)}`;
 }
 
 /** FNV-1a, 32 bits, of a string's UTF-8 bytes, as 8 hex digits. */

@@ -145,7 +145,10 @@ or the fee cap change. The vault's address, NFT and funds stay. The new
 instance starts with `{ period: 0, acc_spend: 0 }`, so the spend already
 counted in the current period is not carried over: lowering limits mid-period
 can let the agent spend up to the new budget again in that period. The agent
-cannot do this; no fee is paid.
+cannot do this; no fee is paid. The budget asset stays: budgeting another asset
+takes a new vault. When the key or float changes, the deployment record keeps
+the earlier rule instance's agent key and float, so the vault's history names
+who signed each earlier spend by the terms then in force.
 
 ## Fleet freeze
 
