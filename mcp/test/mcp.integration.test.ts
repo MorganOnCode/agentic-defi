@@ -1,4 +1,4 @@
-// The MCP server's three tools (SCR-60 stretch 1: "a thin MCP adapter" through
+// The MCP server's three tools (the project plan's thin MCP adapter, through
 // which an agent checks its budget, requests a refill and pays) driven by an
 // MCP client against a vault on a Yaci devnet. Runs only when INDEXER_URL
 // names a devnet (just test-integration sets it); skips otherwise.

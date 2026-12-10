@@ -86,7 +86,15 @@ record._
 
 ## Measured costs
 
-_Filled in from the devnet and preprod runs._
+Measured on a local Yaci DevKit devnet by the integration test, which prints
+them (`just test-integration`); preprod figures follow the preprod run.
+
+| What | Devnet |
+|------|--------|
+| ADA a vault locks, all refunded on close | 75.48 ADA: 67.97 for its reference scripts, 6 in stake deposits for its three scripts, 1.51 in the vault output |
+| Network fee per refill, scripts by reference | 0.60 ADA (1.02 ADA with the scripts attached) |
+| Protocol fee output on a small ADA refill | 1.14 ADA: the 1 ADA floor raised to the output's ledger minimum |
+| Freeze to the first refused spend | 23 s, with a 20 s proposal window and no apply delay |
 
 ## Run it
 
@@ -153,8 +161,10 @@ an MCP client's server command at:
 just -f mcp/Justfile serve agent-1
 ```
 
-It shares the operator commands' deployment record, agent key file and co-sign
-queue, so `just cosign <id>` in `off-chain/` approves a refill it queued.
+It shares the operator commands' deployment record and co-sign queue, so
+`just cosign <id>` in `off-chain/` approves a refill it queued. The server
+process gets only this agent's key; it never reads the owner's or the
+protocol's.
 
 ## Tests
 

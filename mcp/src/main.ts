@@ -3,7 +3,6 @@ import { AgentClient, contextOf, Vault } from "agentic-defi-off-chain";
 import {
   createProvider,
   deploymentName,
-  loadAgentKeys,
   loadDeployment,
   loadEnv,
   queueWriter,
@@ -16,15 +15,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { vaultServer } from "./server.js";
 
 // Started from the off-chain directory (see the Justfile), so the deployment
-// record, the agent key file and the co-sign queue are the ones the operator
-// commands use. Stdout carries the protocol: say nothing on it.
+// record and the co-sign queue are the ones the operator commands use. The
+// process holds this agent's key and nothing more: it reads only the root
+// connection files (never off-chain/.env.local, which holds the owner's and
+// the protocol's keys) and takes the one key from AGENT_MNEMONIC, never the
+// agent key file. Stdout carries the protocol: say nothing on it.
 
 const name = process.argv[2] ?? process.env.VAULT_NAME;
 if (!name) {
   console.error("usage: agent-vault-mcp <vault name> (or VAULT_NAME)");
   process.exit(1);
 }
-const env = loadEnv();
+const env = loadEnv(["../.env", "../.env.local"]);
 const provider = createProvider(env.provider);
 const network = await resolveNetwork(env, provider);
 const d = loadDeployment(deploymentName(env));
@@ -33,9 +35,10 @@ if (!d || !v) {
   console.error(`No vault named ${name} in the ${deploymentName(env)} deployment record`);
   process.exit(1);
 }
-const mnemonic = loadAgentKeys()[name];
+const mnemonic = (process.env.AGENT_MNEMONIC ?? "").trim();
+delete process.env.AGENT_MNEMONIC;
 if (!mnemonic) {
-  console.error(`No key for agent ${name} in .agent-keys.json`);
+  console.error(`AGENT_MNEMONIC is not set: start the server with just -f mcp/Justfile serve ${name}`);
   process.exit(1);
 }
 const vault = new Vault({ provider, network }, v, contextOf(d));

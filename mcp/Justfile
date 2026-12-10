@@ -20,9 +20,11 @@ test: _offchain _install
     @npm run --silent test
 
 # Serve vault <name> over stdio, for an MCP client's server command. Runs from
-# ../off-chain so it shares the operator commands' record, keys and queue.
+# ../off-chain so it shares the operator commands' record and co-sign queue.
+# Only this agent's key reaches the server, through the environment; a
+# separate short process reads it from the agent key file.
 serve name: build
-    @cd ../off-chain && node ../mcp/dist/main.js {{name}}
+    @cd ../off-chain && AGENT_MNEMONIC="$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}})" node ../mcp/dist/main.js {{quote(name)}}
 
 clean:
     @rm -rf node_modules dist
