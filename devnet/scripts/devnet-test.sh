@@ -35,7 +35,9 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   echo "• yaci-devkit not installed — running the test without a devnet (it will skip)."
   echo "  Install it for the full integration test:"
   echo "  npm install -g @bloxbean/yaci-devkit"
-  exec node integration.test.mjs
+  # An empty INDEXER_URL makes the smoke test skip, rather than reach a devnet
+  # named in the environment or ../.env that this script never checked.
+  INDEXER_URL= exec node integration.test.mjs
 fi
 
 LAUNCH_ID=""
@@ -111,7 +113,7 @@ fi
 # Never test against a devnet this test did not start: nothing may listen on
 # the devnet's API or admin port before the launch (checked without HTTP).
 if ! node scripts/devnet-owner.mjs --free; then
-  echo "✗ Something already listens on the devnet's ports (8080 or 10000); not testing against a devnet this test did not start."
+  echo "✗ Could not confirm the devnet's ports (8080 and 10000) are free (reason above); not starting a devnet."
   exit 1
 fi
 
@@ -161,7 +163,17 @@ const { spawnSync } = require('node:child_process');
 const [group, started] = process.argv.slice(1);
 let waitingFor = 'no check yet';
 const owned = () => {
-  const r = spawnSync('node', ['scripts/devnet-owner.mjs', group, started], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  // Bounded by the readiness deadline: a check still running then fails it.
+  const r = spawnSync('node', ['scripts/devnet-owner.mjs', group, started], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    timeout: Math.max(1000, deadline - Date.now()),
+    killSignal: 'SIGKILL',
+  });
+  if (r.error?.code === 'ETIMEDOUT') {
+    console.error('timed out checking which processes serve the devnet ports (last ownership check: ' + waitingFor + ')');
+    process.exit(1);
+  }
   if (r.status === 0) return true;
   if (r.status === 3) {
     waitingFor = r.stdout.trim();
@@ -182,9 +194,9 @@ let chainReady = false;
 let lastFaucet = 'no response';
 const probe = async () => {
   try {
-    if (!owned()) {
-      // Still starting: nothing is sent until this launch holds both ports.
-    } else if (!chainReady) {
+    // Nothing is sent in a round until this launch holds both ports.
+    const ours = owned();
+    if (ours && !chainReady) {
       const [res, admin] = await Promise.all([
         fetch(url, { signal: AbortSignal.timeout(5000) }),
         fetch(adminUrl, { signal: AbortSignal.timeout(5000) }),
@@ -205,7 +217,7 @@ const probe = async () => {
     // A moving chain doesn't mean the faucet can submit yet: on slow machines
     // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
-    if (chainReady && owned()) {
+    if (ours && chainReady) {
       const res = await fetch(faucetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

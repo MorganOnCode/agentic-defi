@@ -13,10 +13,12 @@
 //
 // Run from devnet/ (no exec bit; see the interface contract). It sends no
 // HTTP. A listener is attributed through a connection to the exact address
-// the test uses: lsof names the process holding the server end of that
-// connection, which is the process a request would reach, whatever address
-// the listener was bound to. lsof shows only this user's processes, so a
-// server end it cannot name counts as not yet attributed and is never used.
+// the test uses: lsof names the process holding the server end of that very
+// connection (both addresses and both ports), which is the process a request
+// would reach, whatever address the listener was bound to. lsof shows only
+// this user's processes, so a server end it cannot name counts as not yet
+// attributed and is never used. Every ps and lsof call is bounded, so a
+// stalled one fails the check instead of holding up the test.
 import net from "node:net";
 import { spawnSync } from "node:child_process";
 
@@ -29,13 +31,24 @@ const fail = (message) => {
 };
 
 const run = (cmd, args, env = {}) => {
-  const result = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, ...env } });
+  const result = spawnSync(cmd, args, {
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    timeout: 5000,
+    killSignal: "SIGKILL",
+  });
+  if (result.error?.code === "ETIMEDOUT") fail(`${cmd} did not answer within 5s`);
   if (result.error) fail(`could not run ${cmd}: ${result.error.message}`);
   return result;
 };
 
-// "open" with the socket, "closed" when refused or unreachable, or "stalled"
-// when the handshake does not finish in 2s (something holds the port).
+// Errors that mean nothing can be listening at that address: refused, or the
+// address (family) is not available on this machine.
+const ABSENT = new Set(["ECONNREFUSED", "EADDRNOTAVAIL", "EAFNOSUPPORT", "ENETUNREACH", "EHOSTUNREACH"]);
+
+// "open" with the socket, "closed" when nothing can be listening, "stalled"
+// when the handshake does not finish in 2s (something holds the port), or
+// "unknown" with the error that stopped the check.
 const connect = (host, port) =>
   new Promise((resolve) => {
     const socket = net.connect({ host, port });
@@ -47,14 +60,15 @@ const connect = (host, port) =>
       socket.setTimeout(0);
       resolve({ state: "open", socket });
     });
-    socket.once("error", () => resolve({ state: "closed" }));
+    socket.once("error", (err) => resolve(ABSENT.has(err.code) ? { state: "closed" } : { state: "unknown", reason: err.code ?? err.message }));
   });
 
 if (process.argv[2] === "--free") {
   for (const host of [HOST, "::1"]) {
     for (const port of PORTS) {
-      const { state, socket } = await connect(host, port);
+      const { state, socket, reason } = await connect(host, port);
       socket?.destroy();
+      if (state === "unknown") fail(`could not check ${host} port ${port}: ${reason}`);
       if (state !== "closed") fail(`something already listens on ${host} port ${port}`);
     }
   }
@@ -70,34 +84,45 @@ if (!/^[1-9][0-9]*$/.test(group ?? "") || !started) fail("usage: devnet-owner.mj
 const leaderStarted = () => run("ps", ["-o", "lstart=", "-p", group], { LC_ALL: "C", TZ: "UTC" }).stdout.trim();
 const groupOf = (pid) => run("ps", ["-o", "pgid=", "-p", pid]).stdout.trim();
 
-// Processes holding the server end of `socket`, other than this one; [] when
-// lsof cannot name one yet (not accepted yet, or another user's process).
-const serverPids = async (socket) => {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+// Processes holding the server end of `socket` (HOST:port -> HOST:its own
+// port); [] when lsof cannot name one within 2s (not accepted yet, or another
+// user's process).
+const serverPids = async (socket, port) => {
+  const serverEnd = `${HOST}:${port}->${HOST}:${socket.localPort}`;
+  const until = Date.now() + 2000;
+  for (;;) {
     // -w: warnings about unrelated mounts are not errors. lsof exits 1 both
     // for "nothing found" and for an error; only an error prints a message.
-    const result = run("lsof", ["-w", "-nP", "-t", `-iTCP@${HOST}:${socket.localPort}`]);
+    // -F pn: a "p<pid>" line, then an "n<name>" line per socket it holds.
+    const result = run("lsof", ["-w", "-nP", "-F", "pn", `-iTCP@${HOST}:${socket.localPort}`]);
     if (result.status !== 0 && (result.status !== 1 || result.stderr.trim())) {
       fail(`could not inspect the devnet's ports with lsof: ${result.stderr.trim() || `exit ${result.status}`}`);
     }
-    const pids = result.stdout.split(/\s+/).filter((pid) => pid && pid !== String(process.pid));
-    if (pids.length > 0) return pids;
+    const pids = new Set();
+    let pid = "";
+    for (const line of result.stdout.split("\n")) {
+      if (line.startsWith("p")) pid = line.slice(1);
+      // An IPv6 socket serving IPv4 shows [::ffff:127.0.0.1]:port.
+      if (line.startsWith("n") && line.slice(1).replace(/\[::ffff:([0-9.]+)\]/g, "$1") === serverEnd) pids.add(pid);
+    }
+    if (pids.size > 0) return [...pids];
+    if (Date.now() > until) return [];
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return [];
 };
 
 if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 let waiting = "";
 for (const port of PORTS) {
-  const { state, socket } = await connect(HOST, port);
+  const { state, socket, reason } = await connect(HOST, port);
+  if (state === "unknown") fail(`could not check ${HOST} port ${port}: ${reason}`);
   if (state !== "open") {
     waiting ||= `nothing accepts connections on ${HOST} port ${port} yet`;
     continue;
   }
   let pids;
   try {
-    pids = await serverPids(socket);
+    pids = await serverPids(socket, port);
   } finally {
     socket.destroy();
   }
