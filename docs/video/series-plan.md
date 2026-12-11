@@ -109,7 +109,7 @@ video and show the Aiken tests instead; do not claim a pass that did not run.
 | **Slot** | Sunday, about 9:00 AM |
 | **Length** | 5 to 7 minutes, plus a 45-second vertical cut |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook** | "I'll let an AI spend. Watch what stops it." Then: "Test money, and the chain's rules." |
+| **Hook** | "Let an AI spend. Watch what stops it." Then: "Test money, and the chain's rules." |
 | **What Morgan shows** | Learning how an agent uses the vault through MCP: starting the server, listing the four tools, a small `vault_budget` and `vault_pay`, a refill above the co-sign amount that waits for the owner, and, separately, the rule refusing an over-budget refill with the non-submitting `just try agent-1 100` |
 | **Real feature or task** | `just -f mcp/Justfile serve agent-1` from the repository root; the four tools `vault_budget`, `vault_refill`, `vault_pay` and `vault_pending`; the server holds only agent-1's key and never reads the owner's or the protocol's; `just try` and `just pending` and `just cosign <id>` in `off-chain/` |
 | **Learning beat** | The float and the vault are different. `vault_pay` pays a seller from the agent's float, refilling first when needed, so a payment can succeed from the float even when the vault's budget left is smaller; an error from the client that a payment is unaffordable is not the chain refusing a transaction. What the chain checks is each refill out of the vault: budget per period, the owner co-sign above an amount, the key's expiry and the fee |

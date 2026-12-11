@@ -56,8 +56,7 @@ float.
 | Honest limits | Builds trust, and keeps every claim true | 0:51 to 0:57 | 2:15 to 2:25 |
 | Call to action | One ask | 0:57 to 1:00 | 2:25 to 2:35 |
 
-The narration in each row is written to be said in its slot at about 2.2 to
-2.6 words a second, so each beat fits without speeding up.
+The narration in each row is written to be said in its slot at about 2.2 to 2.7 words a second, so each beat fits without speeding up.
 
 ## Before filming
 
@@ -98,14 +97,14 @@ Do these once. They apply to both cuts and to every video in the
 
 ## Cut A: 60 seconds, vertical
 
-About 120 words, said at about 2 words a second so each beat has room for its
+About 115 words, said at about 2 words a second so each beat has room for its
 cut and captions, burned in. No music bed louder than the voice. Platform: a
 vertical short on any short-video service.
 
 | Time | Narration | On-screen text | Shot and B-roll notes |
 |------|-----------|----------------|-----------------------|
-| 0:00 to 0:03 | **"One leaked key empties an AI agent's hot wallet."** | **A KEY HAS NO LIMIT** (big, white on red, slams in on the first word) | Hard open, no logo, no greeting. Face to camera, tight, or a terminal with a blinking cursor. Cut on the word "wallet". |
-| 0:03 to 0:12 | "Today an agent that pays needs a key, and a key has no limit. Or a service holds the key and applies limits off-chain." | "A key has no limit" then "Or trust a service that holds it" | Two quick cuts: a plain wallet icon with the treasury total, then a padlock held by a third party. Draw both in the editor. |
+| 0:00 to 0:03 | **"One leaked key empties an agent's hot wallet."** | **A KEY HAS NO LIMIT** (big, white on red, slams in on the first word) | Hard open, no logo, no greeting. Face to camera, tight, or a terminal with a blinking cursor. Cut on the word "wallet". |
+| 0:03 to 0:12 | "An agent that pays needs a key, and a key has no limit. Or a service holds it and applies limits off-chain." | "A key has no limit" then "Or trust a service that holds it" | Two quick cuts: a plain wallet icon with the treasury total, then a padlock held by a third party. Draw both in the editor. |
 | 0:12 to 0:20 | "So give the agent a budget, not the treasury. Thirty ADA a day out of its vault, enforced by the chain." | **BUDGET, NOT THE TREASURY**, then "30 ADA / day from the vault" | Punch in to the console's agent-1 card, "Budget left" and "Loss limit" highlighted with a box. |
 | 0:20 to 0:30 | "I'll ask the vault for a hundred ADA, using the agent's test key. Watch." | `just try agent-1 100` | Screen recording, typed live; show the command and its output only, never the key. Hold the cursor half a second before Enter. |
 | 0:30 to 0:40 | "Refused. The on-chain rule fails, so there's no valid transaction to send. Five ADA passes." | Red **REFUSED BY THE ON-CHAIN RULES**, then green **ACCEPTED (not submitted)** | Zoom on the terminal output. Red flash, then green. If the budget is spent, drop the acceptance and keep the refusal. |
