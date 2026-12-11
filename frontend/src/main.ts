@@ -8,6 +8,8 @@ import {
   contextOf,
   Drip,
   dripSummary,
+  blockfrostAt,
+  blockfrostUrlServes,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -45,9 +47,13 @@ import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPar
 declare const __NETWORK__: "preprod" | "preview" | "mainnet";
 const network = __NETWORK__;
 // Set by vite.config.ts for the local dev server only; empty in a built bundle.
-declare const __PROVIDER_KEYS__: Partial<Record<"DEMETER_API_KEY" | "BLOCKFROST_PROJECT_ID" | "KOIOS_API_KEY", string>>;
+declare const __PROVIDER_KEYS__: Partial<
+  Record<"DEMETER_API_KEY" | "BLOCKFROST_PROJECT_ID" | "BLOCKFROST_URL" | "BLOCKFROST_NETWORK" | "KOIOS_API_KEY", string>
+>;
 const demeterKey = __PROVIDER_KEYS__.DEMETER_API_KEY ?? "";
 const blockfrostKey = __PROVIDER_KEYS__.BLOCKFROST_PROJECT_ID ?? "";
+const blockfrostUrl = __PROVIDER_KEYS__.BLOCKFROST_URL ?? "";
+const useBlockfrostUrl = blockfrostUrl !== "" && blockfrostKey !== "" && blockfrostUrlServes(__PROVIDER_KEYS__.BLOCKFROST_NETWORK ?? "", network);
 const koiosKey = __PROVIDER_KEYS__.KOIOS_API_KEY ?? "";
 
 /**
@@ -64,15 +70,23 @@ function koiosThroughDevServer(koios: KoiosProvider): KoiosProvider {
   return koios;
 }
 
-// The same order as the CLI: Demeter, then Blockfrost, then Koios.
+// The same order as the CLI: Demeter, then a Blockfrost URL, then Blockfrost, then Koios.
 const provider = demeterKey
   ? new BlockfrostProvider(demeterUrl(network, demeterKey))
-  : blockfrostKey
+  : useBlockfrostUrl
+  ? blockfrostAt(blockfrostUrl, blockfrostKey)
+  : blockfrostKey && !blockfrostUrl
   ? new BlockfrostProvider(blockfrostKey)
   : // A network name, not a URL (Mesh treats any URL as mainnet); without a
     // key it sends no Authorization header, which the public API accepts.
     koiosThroughDevServer(new KoiosProvider(network === "mainnet" ? "api" : network, (koiosKey || undefined) as string));
-const providerName = demeterKey ? "Demeter (your key)" : blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
+const providerName = demeterKey
+  ? "Demeter (your key)"
+  : useBlockfrostUrl
+  ? "Blockfrost-compatible API at BLOCKFROST_URL (your key)"
+  : blockfrostKey && !blockfrostUrl
+  ? "Blockfrost (your key)"
+  : koiosKey ? "Koios (your key)" : "Koios public API";
 const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, network };
 
 const explorer = (hash: string) =>

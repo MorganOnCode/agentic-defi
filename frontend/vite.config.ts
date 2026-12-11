@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
@@ -77,12 +78,28 @@ function localFiles(network: Network): Plugin {
 // frontend`): they are named one by one, never by prefix, and a production
 // build embeds none of them. A built bundle has no relay for Koios (see
 // server.proxy below), so it reaches the chain only where a relay serves it.
-const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
+const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "BLOCKFROST_URL", "BLOCKFROST_NETWORK", "KOIOS_API_KEY"] as const;
+
+// Provider keys kept outside every working copy, the file the CLI also reads
+// (off-chain/src/node.ts).
+function providerFile(): Record<string, string> {
+  const path = process.env.DEVEX_PROVIDER_ENV || join(homedir(), ".config", "devex-hackathon", "provider.env");
+  if (!existsSync(path)) return {};
+  const values: Record<string, string> = {};
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m) values[m[1]!] = m[2]!.replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return values;
+}
 
 export default defineConfig(({ command, mode }) => {
   // loadEnv reads .env, .env.local and the mode files under the process
   // environment, which wins: the same order for the page and the relay.
-  const env = loadEnv(mode, root, "");
+  // The project's files win for a key they give a value; an empty one does not
+  // hide the provider file's.
+  const project = Object.fromEntries(Object.entries(loadEnv(mode, root, "")).filter(([, v]) => v !== ""));
+  const env: Record<string, string> = { ...providerFile(), ...project };
   const network = networkOf(env.CARDANO_NETWORK);
   const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
   const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};

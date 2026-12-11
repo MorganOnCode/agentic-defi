@@ -5,6 +5,7 @@ import {
   deploymentName,
   loadDeployment,
   loadEnv,
+  providerEnvFile,
   readPendingQueue,
   queueWriter,
   resolveNetwork,
@@ -18,8 +19,8 @@ import { vaultServer } from "./server.js";
 // Started from the off-chain directory (see the Justfile), so the deployment
 // record and the co-sign queue are the ones the operator commands use. The
 // process holds this agent's key and nothing more: it reads only the root
-// connection files (never off-chain/.env.local, which holds the owner's and
-// the protocol's keys) and takes the one key from AGENT_MNEMONIC, never the
+// connection files and the provider key file (never off-chain/.env.local,
+// which holds the owner's and the protocol's keys) and takes the one key from AGENT_MNEMONIC, never the
 // agent key file. Stdout carries the protocol: say nothing on it.
 
 const name = process.argv[2] ?? process.env.VAULT_NAME;
@@ -27,7 +28,7 @@ if (!name) {
   console.error("usage: agent-vault-mcp <vault name> (or VAULT_NAME)");
   process.exit(1);
 }
-const env = loadEnv(["../.env", "../.env.local"]);
+const env = loadEnv(["../.env", "../.env.local", providerEnvFile()]);
 const provider = createProvider(env.provider);
 const network = await resolveNetwork(env, provider);
 const d = loadDeployment(deploymentName(env));

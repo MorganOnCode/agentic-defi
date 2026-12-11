@@ -1,10 +1,30 @@
 // Provider addresses and reads shared by the CLI and the console.
 
-import type { IFetcher, UTxO } from "@meshsdk/core";
+import { BlockfrostProvider, type IFetcher, type UTxO } from "@meshsdk/core";
 
 /** Demeter's Blockfrost-compatible API, authenticated by the key in the hostname. */
 export function demeterUrl(network: "preview" | "preprod" | "mainnet", apiKey: string): string {
   return `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+}
+
+/**
+ * A Blockfrost-compatible API at its own base URL, such as a Demeter port,
+ * which takes its key in the dmtr-api-key header. Mesh sends no key for a
+ * base URL, so the header is set on its HTTP client here.
+ */
+export function blockfrostAt(url: string, key: string): BlockfrostProvider {
+  const provider = new BlockfrostProvider(url);
+  const http = (provider as unknown as { _axiosInstance: { defaults: { headers: { common: Record<string, string> } } } })._axiosInstance;
+  http.defaults.headers.common["dmtr-api-key"] = key;
+  return provider;
+}
+
+/**
+ * Whether a Blockfrost URL configured for `configured` (blank: unstated) may
+ * serve `network`: a key for one network must not read another.
+ */
+export function blockfrostUrlServes(configured: string, network: string): boolean {
+  return configured === "" || configured === network;
 }
 
 /**

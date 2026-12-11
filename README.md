@@ -140,8 +140,12 @@ just frontend                            # the treasury console against preprod
 
 `just frontend` reads `CARDANO_NETWORK` from `.env` (preprod) and a provider
 key from `.env.local`: copy [`.env.example`](.env.example) and set
-`DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID`, or leave both empty to use
-Koios's public API. The key is handed only to the console the local dev
+`DEMETER_API_KEY`, `BLOCKFROST_URL` with its key in `BLOCKFROST_PROJECT_ID`
+(a Blockfrost-compatible API such as a Demeter port, which takes the key in
+its `dmtr-api-key` header), or `BLOCKFROST_PROJECT_ID` alone, or leave them
+empty to use Koios's public API. The same keys can live outside the working
+copy in `~/.config/devex-hackathon/provider.env`, which the console, the CLI
+and the MCP server read after the project's own files. The key is handed only to the console the local dev
 server serves, which also relays Koios (its public API sends no CORS header,
 so a page cannot read it directly); a production build embeds no key and has
 no such relay.

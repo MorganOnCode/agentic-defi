@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
-import { config as loadDotenv } from "dotenv";
+import { parse as parseDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
@@ -14,7 +15,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
-import { demeterUrl } from "./providers.js";
+import { blockfrostAt, blockfrostUrlServes, demeterUrl } from "./providers.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
 // wallets, and the deployment record on disk. A frontend imports the package
@@ -29,6 +30,10 @@ export type Network = keyof typeof NETWORK_IDS;
 //
 //   • INDEXER_URL            a local devnet (Yaci DevKit), no key needed
 //   • DEMETER_API_KEY        Demeter's Blockfrost-compatible API
+//   • BLOCKFROST_URL         a Blockfrost-compatible API at that base URL, such
+//                            as a Demeter port, with BLOCKFROST_PROJECT_ID as
+//                            its key; skipped when BLOCKFROST_NETWORK names
+//                            another network
 //   • BLOCKFROST_PROJECT_ID  Blockfrost
 //   • otherwise              Koios's public API (KOIOS_API_KEY optional)
 export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
@@ -36,6 +41,7 @@ export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string }
+  | { kind: "blockfrost-url"; url: string; key: string }
   | { kind: "blockfrost-key"; projectId: string }
   | { kind: "koios"; network: Network; token?: string };
 
@@ -45,9 +51,24 @@ export type NodeEnv = {
   provider: ProviderConfig;
 };
 
-export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".env"]): NodeEnv {
+/**
+ * Provider keys kept outside every working copy (mode 600). It is read after
+ * the project's own files, which win for any key they give a value.
+ * DEVEX_PROVIDER_ENV moves it.
+ */
+export function providerEnvFile(): string {
+  return process.env.DEVEX_PROVIDER_ENV || join(homedir(), ".config", "devex-hackathon", "provider.env");
+}
+
+export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".env", providerEnvFile()]): NodeEnv {
   for (const path of envFiles) {
-    if (existsSync(path)) loadDotenv({ path, override: false });
+    if (!existsSync(path)) continue;
+    // The first file that gives a key a value wins; an empty line left from
+    // an example file does not hide a value a later file holds.
+    for (const [k, v] of Object.entries(parseDotenv(readFileSync(path)))) {
+      if ((process.env[k] ?? "") === "" && v !== "") process.env[k] = v;
+      else if (process.env[k] === undefined) process.env[k] = v;
+    }
   }
   const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
   if (!(network in NETWORK_IDS)) {
@@ -59,7 +80,10 @@ export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".
     provider = { kind: "yaci", url: env("INDEXER_URL"), adminUrl: env("YACI_ADMIN_URL") || undefined };
   } else if (env("DEMETER_API_KEY")) {
     provider = { kind: "blockfrost", url: demeterUrl(network, env("DEMETER_API_KEY")) };
-  } else if (env("BLOCKFROST_PROJECT_ID")) {
+  } else if (env("BLOCKFROST_URL") && env("BLOCKFROST_PROJECT_ID") && blockfrostUrlServes(env("BLOCKFROST_NETWORK"), network)) {
+    provider = { kind: "blockfrost-url", url: env("BLOCKFROST_URL"), key: env("BLOCKFROST_PROJECT_ID") };
+  } else if (env("BLOCKFROST_PROJECT_ID") && !env("BLOCKFROST_URL")) {
+    // A key that belongs to a BLOCKFROST_URL is not a blockfrost.io project id.
     provider = { kind: "blockfrost-key", projectId: env("BLOCKFROST_PROJECT_ID") };
   } else {
     provider = { kind: "koios", network, token: env("KOIOS_API_KEY") || undefined };
@@ -88,6 +112,8 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       return new BlockfrostProvider(config.url);
     case "blockfrost-key":
       return new BlockfrostProvider(config.projectId);
+    case "blockfrost-url":
+      return blockfrostAt(config.url, config.key);
     case "koios":
       // Pass the network name: given a base URL, Mesh's KoiosProvider assumes
       // mainnet and finds no UTxOs at test addresses. Without a token it sends
@@ -104,6 +130,8 @@ export function describeProvider(config: ProviderConfig): string {
       return "Demeter (Blockfrost-compatible)";
     case "blockfrost-key":
       return "Blockfrost";
+    case "blockfrost-url":
+      return "Blockfrost-compatible API at BLOCKFROST_URL";
     case "koios":
       return config.token ? "Koios (with key)" : "Koios public API";
   }
