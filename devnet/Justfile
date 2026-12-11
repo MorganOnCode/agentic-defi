@@ -40,14 +40,11 @@ dev:
     @echo "Starting Yaci DevKit devnet (Ctrl-C to stop) ..."
     yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT}
 
-# A devnet leaves nothing to build. `clean` stops a devnet if one is still
-# running and clears the connection details it published to ../.env. The npm
-# CLI has no `down` command: stop yaci-cli first (via the PID file the
-# `yaci-devkit` wrapper writes, only if that PID is still yaci-cli) so it
-# can't restart the node, then its components, which run from ~/.yaci-cli.
-# A no-op when nothing is running.
+# A devnet leaves nothing to build. `clean` stops this checkout's devnet if one
+# is still running (never another checkout's: see scripts/devnet-stop.sh) and
+# clears the connection details it published to ../.env. A no-op when nothing
+# is running.
 clean:
-    @pid_file="$HOME/.yaci-cli/yaci-cli.pid"; if [ -f "$pid_file" ]; then pid="$(cat "$pid_file")"; if ps -p "$pid" -o comm= 2>/dev/null | grep -q yaci-cli; then kill "$pid"; fi; rm -f "$pid_file"; fi
-    @pkill -f "$HOME/.yaci-cli/" 2>/dev/null || true
+    @sh scripts/devnet-stop.sh
     @node scripts/set-env.mjs --clear
     @echo "Cleared the devnet connection details from ../.env."
