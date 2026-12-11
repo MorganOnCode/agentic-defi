@@ -35,7 +35,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   exec node integration.test.mjs
 fi
 
-LAUNCH=""
+LAUNCH_ID=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -44,29 +44,34 @@ LAUNCH=""
 # The npm CLI has no `down` command, and killing just the `yaci-devkit` wrapper
 # orphans the `yaci-cli` it spawned, which keeps running (and restarts the node
 # it supervises). Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
+# A launch that has not registered yet is cancelled through its .cancel file,
+# which it checks before it starts anything, never by a process number.
 stop_devnet() {
-  [ -n "$LAUNCH" ] || return 0
+  [ -n "$LAUNCH_ID" ] || return 0
+  rec=".devnet-launches/$LAUNCH_ID"
+  if [ ! -d .devnet-launches ] || [ ! -r .devnet-launches ] || [ ! -x .devnet-launches ]; then
+    echo "✗ Cannot read .devnet-launches; could not confirm the devnet launch stopped."
+    return 1
+  fi
+  : > "$rec.cancel"
   waited=0
-  while [ ! -f ".devnet-launches/$LAUNCH" ] && launcher_running && [ "$waited" -lt 10 ]; do
+  while [ ! -e "$rec" ] && [ ! -e "$rec.refused" ] && [ "$waited" -lt 10 ]; do
     sleep 1
     waited=$((waited + 1))
   done
-  if [ ! -f ".devnet-launches/$LAUNCH" ]; then
-    # Exited without registering: it refused, and started nothing.
-    launcher_running || return 0
-    # Still unregistered, so it has started nothing yet. It is this script's
-    # own child, which keeps its number until this script reaps it.
-    kill -KILL "$LAUNCH" 2>/dev/null || true
-    [ -f ".devnet-launches/$LAUNCH" ] || return 0
+  if [ -e "$rec" ]; then
+    r=0
+    sh scripts/devnet-stop.sh "$LAUNCH_ID" || r=$?
+    rm -f "$rec.cancel"
+    return "$r"
   fi
-  sh scripts/devnet-stop.sh "$LAUNCH"
-}
-
-# The launcher is this script's child: until reaped, its number stays its
-# own. An exited but unreaped one shows as a zombie.
-launcher_running() {
-  kill -0 "$LAUNCH" 2>/dev/null || return 1
-  case "$(ps -o stat= -p "$LAUNCH" 2>/dev/null)" in Z*) return 1 ;; esac
+  if [ -e "$rec.refused" ]; then
+    rm -f "$rec.cancel" "$rec.refused"
+    return 0
+  fi
+  # Keep $rec.cancel, so a launch that is only slow still refuses.
+  echo "✗ The devnet launch neither registered nor refused within 10s; could not confirm it stopped."
+  return 1
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -74,7 +79,9 @@ launcher_running() {
 teardown() {
   status=${1:-$?}
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
-  if [ "$status" -ne 0 ]; then
+  # The log is this launch's only once it started; before that it is a
+  # previous run's.
+  if [ "$status" -ne 0 ] && [ -n "$LAUNCH_ID" ]; then
     echo "Recent devnet log:"
     # Drop any line naming key material: the devkit can print the keys of
     # the wallets it generates, and this output ends up in CI logs.
@@ -94,34 +101,59 @@ trap 'teardown 143' TERM
 # machine where something else already listens there.
 PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
 
+# Never test against a devnet this test did not start: nothing may answer on
+# the devnet's API or admin port before the launch.
+if ! node -e "
+const urls = ['${API_URL}blocks/latest', 'http://localhost:10000/local-cluster/api/admin/devnet/tip'];
+Promise.all(urls.map((u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then(() => u, () => null)))
+  .then((answered) => process.exit(answered.some(Boolean) ? 1 : 0));
+"; then
+  echo "✗ Something already answers on the devnet's ports (8080 or 10000); not testing against a devnet this test did not start."
+  exit 1
+fi
+
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet as a recorded launch leading its own process group
 # (scripts/devnet-launch.sh), so teardown, or a later `just clean` if this
 # script is killed outright, stops exactly this devnet. `setsid` gives it the
 # group on Linux; job control does elsewhere (macOS). Without one,
 # devnet-launch.sh refuses to start, and this fails before probing anything.
+LAUNCH_ID="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+[ "${#LAUNCH_ID}" -eq 32 ] || { LAUNCH_ID=""; echo "✗ Could not make a launch id."; exit 1; }
+mkdir -p .devnet-launches
 if command -v setsid >/dev/null 2>&1; then
-  nohup setsid sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+  DEVNET_LAUNCH_ID="$LAUNCH_ID" nohup setsid sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
 else
   set -m 2>/dev/null
-  nohup sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+  DEVNET_LAUNCH_ID="$LAUNCH_ID" nohup sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
   set +m
 fi
-LAUNCH=$!
 
-# The launch records itself before it starts anything. Wait for that, or for
-# its refusal, so the probe below never reaches a devnet this test did not
-# start.
+# The launch records itself, under the id this test chose, before it starts
+# anything, or leaves a .refused file. Wait for either.
 waited=0
-until [ -f ".devnet-launches/$LAUNCH" ]; do
-  launcher_running || { echo "✗ The devnet launch refused to start."; exit 1; }
+until [ -e ".devnet-launches/$LAUNCH_ID" ]; do
+  [ ! -e ".devnet-launches/$LAUNCH_ID.refused" ] || { echo "✗ The devnet launch refused to start."; exit 1; }
   [ "$waited" -lt 30 ] || { echo "✗ The devnet launch did not register within 30s."; exit 1; }
   sleep 1
   waited=$((waited + 1))
 done
+LAUNCH_PGID="$(head -n 1 ".devnet-launches/$LAUNCH_ID")"
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 node -e "
+const { execFileSync } = require('node:child_process');
+const started = Date.now();
+// This launch's yaci-cli must be running before every probe and top-up, or
+// whatever answers is not this devnet. Allow 10s for the wrapper to start it.
+const launchRunning = () => {
+  try {
+    execFileSync('pgrep', ['-g', '${LAUNCH_PGID}', '-x', 'yaci-cli'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+};
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
 const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
@@ -134,6 +166,14 @@ let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
 const probe = async () => {
+  if (!launchRunning()) {
+    if (Date.now() - started > 10000) {
+      console.error('the devnet launch has no yaci-cli running: it exited or did not start');
+      process.exit(1);
+    }
+    setTimeout(probe, 1000);
+    return;
+  }
   try {
     if (!chainReady) {
       const [res, admin] = await Promise.all([
@@ -157,6 +197,10 @@ const probe = async () => {
     // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
     if (chainReady) {
+      if (!launchRunning()) {
+        console.error('the devnet launch has no yaci-cli running: it exited');
+        process.exit(1);
+      }
       const res = await fetch(faucetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
