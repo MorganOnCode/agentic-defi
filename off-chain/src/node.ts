@@ -109,7 +109,9 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     case "blockfrost-key":
       return new BlockfrostProvider(config.projectId);
     case "blockfrost-url":
-      return blockfrostAt(config.url, config.key);
+      // One request a second per process unless BLOCKFROST_MAX_RPS says
+      // otherwise: several processes share one key's limit (see blockfrostAt).
+      return blockfrostAt(config.url, config.key, Number(process.env.BLOCKFROST_MAX_RPS) || 1);
     case "koios":
       // Pass the network name: given a base URL, Mesh's KoiosProvider assumes
       // mainnet and finds no UTxOs at test addresses. Without a token it sends

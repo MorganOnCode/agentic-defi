@@ -74,7 +74,9 @@ function koiosThroughDevServer(koios: KoiosProvider): KoiosProvider {
 const provider = demeterKey
   ? new BlockfrostProvider(demeterUrl(network, demeterKey))
   : useBlockfrostUrl
-  ? blockfrostAt(blockfrostUrl, blockfrostKey)
+  ? // At most 1.5 requests a second from this page: the key's limit of five a
+    // second is shared with the server's processes and other work on it.
+    blockfrostAt(blockfrostUrl, blockfrostKey, 1.5)
   : blockfrostKey && !blockfrostUrl
   ? new BlockfrostProvider(blockfrostKey)
   : // A network name, not a URL (Mesh treats any URL as mainnet); without a

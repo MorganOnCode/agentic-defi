@@ -28,12 +28,12 @@ export function httpsBaseUrl(url: string): string {
  * which takes its key in the dmtr-api-key header. Mesh sends no key for a
  * base URL, so the header is set on its HTTP client here.
  */
-export function blockfrostAt(url: string, key: string): BlockfrostProvider {
-  const provider = new BlockfrostProvider(httpsBaseUrl(url));
-  const http = (provider as unknown as {
-    _axiosInstance: { defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number } };
-  })._axiosInstance;
+export function blockfrostAt(url: string, key: string, maxPerSecond = 1): BlockfrostProvider {
+  const base = httpsBaseUrl(url);
+  const provider = new BlockfrostProvider(base);
+  const http = (provider as unknown as { _axiosInstance: AxiosLike })._axiosInstance;
   http.defaults.headers.common["dmtr-api-key"] = key;
+  paceRequests(http, base, maxPerSecond);
   // A redirect would carry the key to wherever it points: Node's redirect
   // follower and the browser both keep custom headers across hosts. The
   // fetch adapter refuses every redirect, in Node and in the browser alike.
@@ -41,6 +41,49 @@ export function blockfrostAt(url: string, key: string): BlockfrostProvider {
   http.defaults.fetchOptions = { redirect: "error" };
   http.defaults.maxRedirects = 0;
   return provider;
+}
+
+type AxiosConfig = { _retries?: number };
+type AxiosLike = {
+  defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
+  interceptors: {
+    request: { use(f: (c: AxiosConfig) => Promise<AxiosConfig>): void };
+    response: { use(ok: (r: unknown) => unknown, fail: (e: { config?: AxiosConfig; response?: { status?: number; headers?: Record<string, string> } }) => unknown): void };
+  };
+  request(c: AxiosConfig): Promise<unknown>;
+};
+
+// A Demeter key allows 5 requests a second, shared by every process using it
+// (the console page, the owner signer and its CLI, the agent, the seller and
+// other work on the same key). Each process sends at most `maxPerSecond`,
+// spaced evenly, through one schedule per endpoint however many providers it
+// makes; an answer of 429 waits and is sent again rather than failing the
+// read or the submit it belongs to (a 429 is refused before it is processed).
+const nextSlot = new Map<string, number>();
+const RETRIES_ON_429 = 6;
+
+function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): void {
+  // A tenth wider than an even split: requests sent on schedule can arrive a
+  // little closer together, and one more in a second is over the limit.
+  const gapMs = 1100 / maxPerSecond;
+  http.interceptors.request.use(async (config) => {
+    const now = Date.now();
+    const slot = Math.max(now, nextSlot.get(endpoint) ?? 0);
+    nextSlot.set(endpoint, slot + gapMs);
+    if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
+    return config;
+  });
+  http.interceptors.response.use(
+    (r) => r,
+    async (err) => {
+      const config = err.config;
+      if (err.response?.status !== 429 || !config || (config._retries ?? 0) >= RETRIES_ON_429) throw err;
+      config._retries = (config._retries ?? 0) + 1;
+      const after = Number(err.response.headers?.["retry-after"]);
+      await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? after * 1000 : 500 * 2 ** config._retries!));
+      return http.request(config);
+    },
+  );
 }
 
 /**
