@@ -17,7 +17,9 @@ if [ "$(ps -o pgid= -p $$ | tr -d ' ')" != "$$" ]; then
   exit 1
 fi
 mkdir -p .devnet-launches
-ps -o lstart= -p $$ > ".devnet-launches/$$.tmp"
+# One fixed time format, which devnet-stop.sh reads back the same way.
+LC_ALL=C TZ=UTC ps -o lstart= -p $$ > ".devnet-launches/$$.tmp"
+[ -s ".devnet-launches/$$.tmp" ] || { rm -f ".devnet-launches/$$.tmp"; echo "✗ Could not read this launch's start time; not starting the devnet."; exit 1; }
 mv ".devnet-launches/$$.tmp" ".devnet-launches/$$"
 if [ "${1:-}" = --publish ]; then
   node scripts/set-env.mjs

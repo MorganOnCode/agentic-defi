@@ -46,7 +46,27 @@ LAUNCH=""
 # it supervises). Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
 stop_devnet() {
   [ -n "$LAUNCH" ] || return 0
+  waited=0
+  while [ ! -f ".devnet-launches/$LAUNCH" ] && launcher_running && [ "$waited" -lt 10 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ ! -f ".devnet-launches/$LAUNCH" ]; then
+    # Exited without registering: it refused, and started nothing.
+    launcher_running || return 0
+    # Still unregistered, so it has started nothing yet. It is this script's
+    # own child, which keeps its number until this script reaps it.
+    kill -KILL "$LAUNCH" 2>/dev/null || true
+    [ -f ".devnet-launches/$LAUNCH" ] || return 0
+  fi
   sh scripts/devnet-stop.sh "$LAUNCH"
+}
+
+# The launcher is this script's child: until reaped, its number stays its
+# own. An exited but unreaped one shows as a zombie.
+launcher_running() {
+  kill -0 "$LAUNCH" 2>/dev/null || return 1
+  case "$(ps -o stat= -p "$LAUNCH" 2>/dev/null)" in Z*) return 1 ;; esac
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -79,7 +99,7 @@ echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # (scripts/devnet-launch.sh), so teardown, or a later `just clean` if this
 # script is killed outright, stops exactly this devnet. `setsid` gives it the
 # group on Linux; job control does elsewhere (macOS). Without one,
-# devnet-launch.sh refuses to start and the readiness wait below fails.
+# devnet-launch.sh refuses to start, and this fails before probing anything.
 if command -v setsid >/dev/null 2>&1; then
   nohup setsid sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
 else
@@ -89,7 +109,18 @@ else
 fi
 LAUNCH=$!
 
-echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
+# The launch records itself before it starts anything. Wait for that, or for
+# its refusal, so the probe below never reaches a devnet this test did not
+# start.
+waited=0
+until [ -f ".devnet-launches/$LAUNCH" ]; do
+  launcher_running || { echo "✗ The devnet launch refused to start."; exit 1; }
+  [ "$waited" -lt 30 ] || { echo "✗ The devnet launch did not register within 30s."; exit 1; }
+  sleep 1
+  waited=$((waited + 1))
+done
+
+echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';

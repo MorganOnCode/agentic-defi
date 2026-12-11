@@ -7,16 +7,17 @@
 # Run from devnet/ (no exec bit; see the interface contract). A launch
 # (devnet-launch.sh) leads a process group of its own and records it as
 # .devnet-launches/PGID with its leader's start time; the yaci-devkit wrapper,
-# yaci-cli and every component stay in that group. This signals only that
-# group, and only after finding its leader alive with the recorded start time
-# (so the number is still this launch's), or, once the leader has exited during
-# this shutdown, while members remain: the kernel never hands out a group's
-# number while any member lives. It reads no process environments. A record is
-# removed only when its launch has no process left. When a group cannot be
-# listed, or cannot be confirmed as the recorded launch, or will not stop, this
-# leaves it alone, keeps the record and fails, so clean can run again. The
-# shared ~/.yaci-cli/yaci-cli.pid belongs to the npm wrapper, which removes it
-# when its yaci-cli closes; this never touches it.
+# yaci-cli and every component stay in that group. It reads no process
+# environments. Before every signal it checks that the group is still the
+# recorded launch: its leader alive with the recorded start time or, once that
+# leader has exited during this shutdown, members still in the group (the
+# kernel does not hand out a group's number again while any member lives).
+# It stops signalling as soon as the number belongs to another process or
+# cannot be checked. A record is removed only when its group is empty or its
+# number provably belongs to another process. Otherwise it keeps the record
+# and fails, so `just clean` stops before clearing ../.env and can run again.
+# The shared ~/.yaci-cli/yaci-cli.pid belongs to the npm wrapper, which
+# removes it when its yaci-cli closes; this never touches it.
 set -eu
 
 DIR=.devnet-launches
@@ -38,43 +39,90 @@ members() {
   printf '%s' "$out"
 }
 
-# Signal $1 to group $2's yaci-cli (pkill exits 1 for no match).
-signal_yaci_cli() {
-  s=0
-  pkill "-$1" -g "$2" -x yaci-cli || s=$?
-  [ "$s" -le 1 ]
+# kill -0 is a shell builtin, so unlike ps it cannot fail to run: it fails
+# only when there is no such process of this user. A leader that has exited
+# but is not yet reaped still answers, and still holds the group's number.
+alive() { kill -0 "$1" 2>/dev/null; }
+
+# Start time in one fixed format, as devnet-launch.sh records it; empty when
+# there is no such process.
+start_of() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true; }
+
+# Is group $1, whose leader started at $2, still the recorded launch?
+# 0 yes, 1 its number now leads another process, 2 cannot tell, 4 empty.
+identity() {
+  for _ in 1 2; do
+    if ! alive "$1"; then
+      left="$(members "$1")" || return 2
+      if [ -n "$left" ]; then return 0; fi
+      return 4
+    fi
+    s="$(start_of "$1")"
+    if [ -n "$s" ]; then
+      if [ "$s" = "$2" ]; then return 0; fi
+      return 1
+    fi
+    # The leader exited between the two reads: look again.
+  done
+  return 2
 }
 
-# Wait up to $3 seconds for group $1 (leader started at $2) to empty; fails
-# if members remain or cannot be listed. yaci-cli goes first: the wrapper, the
-# leader, removes its PID file once it sees yaci-cli close, which it cannot do
-# if signalled itself. Once the leader has exited, the rest of the group is
-# signalled.
+# Send $1 to group $2 (leader started at $3), or only to its yaci-cli when $4
+# is set, if it is still the recorded launch. Returns as identity does.
+signal_group() {
+  r=0
+  identity "$2" "$3" || r=$?
+  [ "$r" -eq 0 ] || return "$r"
+  if [ -n "${4:-}" ]; then
+    s=0
+    pkill "-$1" -g "$2" -x yaci-cli || s=$?
+    [ "$s" -le 1 ] || return 2
+  else
+    kill "-$1" "-$2" 2>/dev/null || true
+  fi
+}
+
+# Wait up to $3 seconds for group $1 (leader started at $2) to empty.
+# 0 empty, 3 still running at the deadline, or what identity or members
+# returned (1 changed, 2 cannot tell). yaci-cli goes first: the wrapper, the
+# leader, removes its PID file once it sees yaci-cli close, which it cannot
+# do if signalled itself. Once the leader has exited, the rest is signalled.
 wait_empty() {
   waited=0
   while :; do
-    left="$(members "$1")" || return 1
+    left="$(members "$1")" || return 2
     [ -n "$left" ] || return 0
-    [ "$waited" -lt "$3" ] || return 1
+    [ "$waited" -lt "$3" ] || return 3
     sleep 1
     waited=$((waited + 1))
-    if [ "$(ps -o lstart= -p "$1")" != "$2" ]; then kill -TERM "-$1" 2>/dev/null || true; fi
+    r=0
+    if alive "$1"; then identity "$1" "$2" || r=$?; else signal_group TERM "$1" "$2" || r=$?; fi
+    case "$r" in 0 | 4) ;; *) return "$r" ;; esac
   done
 }
 
-stop_group() { # pgid started
+# 0 stopped, 1 its number changed hands, 2 cannot tell, 3 will not stop.
+stop_group() {
   echo "Stopping a devnet this checkout started (process group $1) ..."
-  signal_yaci_cli TERM "$1" || return 1
-  wait_empty "$1" "$2" 15 && return 0
-  signal_yaci_cli KILL "$1" || return 1
-  wait_empty "$1" "$2" 5 && return 0
-  kill -KILL "-$1" 2>/dev/null || true
-  wait_empty "$1" "$2" 5
+  for step in "TERM yaci-cli 15" "KILL yaci-cli 5" "KILL group 5"; do
+    set -- "$1" "$2" $step
+    r=0
+    if [ "$4" = yaci-cli ]; then signal_group "$3" "$1" "$2" yaci-cli || r=$?; else signal_group "$3" "$1" "$2" || r=$?; fi
+    case "$r" in 0) ;; 4) return 0 ;; *) return "$r" ;; esac
+    r=0
+    wait_empty "$1" "$2" "$5" || r=$?
+    [ "$r" -eq 3 ] || return "$r"
+  done
+  return 3
 }
 
 if [ "$#" -gt 0 ]; then
   set -- "$1"
-elif [ -d "$DIR" ]; then
+elif [ -e "$DIR" ]; then
+  if [ ! -d "$DIR" ] || [ ! -r "$DIR" ] || [ ! -x "$DIR" ]; then
+    echo "✗ Cannot read $DIR; kept every devnet record."
+    exit 1
+  fi
   names="$(ls "$DIR")" || { echo "✗ Cannot read $DIR; kept every devnet record."; exit 1; }
   # shellcheck disable=SC2086 # one record per word
   set -- $names
@@ -83,23 +131,46 @@ else
 fi
 for pgid in "$@"; do
   case "$pgid" in *[!0-9]* | '') continue ;; esac
-  [ -f "$DIR/$pgid" ] || continue
+  # Gone since it was listed: another clean, or the launch's own teardown,
+  # removed it.
+  [ -e "$DIR/$pgid" ] || continue
   started="$(cat "$DIR/$pgid")" || { echo "✗ Cannot read the record of process group $pgid; kept it."; status=1; continue; }
+  if [ -z "$started" ]; then
+    echo "✗ The record of process group $pgid is empty; kept it."
+    status=1
+    continue
+  fi
   left="$(members "$pgid")" || { echo "✗ Cannot list process group $pgid; kept its record."; status=1; continue; }
   if [ -z "$left" ]; then
     rm -f "$DIR/$pgid" # the launch has ended
-  elif [ "$(ps -o lstart= -p "$pgid")" = "$started" ]; then
-    if stop_group "$pgid" "$started"; then
-      rm -f "$DIR/$pgid"
-    else
-      echo "✗ Process group $pgid (a devnet this checkout started) is still running, or could not be listed; kept its record. Run 'just clean' again."
-      status=1
-    fi
-  elif [ -z "$(ps -o pid= -p "$pgid")" ]; then
+    continue
+  fi
+  if ! alive "$pgid"; then
     echo "✗ Process group $pgid has no leader left, so it cannot be confirmed as the devnet this checkout started; left it running and kept its record. See it with: pgrep -l -g $pgid"
     status=1
-  else
-    rm -f "$DIR/$pgid" # its number now belongs to another process: the launch has ended
+    continue
   fi
+  r=0
+  identity "$pgid" "$started" || r=$?
+  case "$r" in 0) r=0; stop_group "$pgid" "$started" || r=$? ;; esac
+  case "$r" in
+    0 | 4) rm -f "$DIR/$pgid" ;;
+    1)
+      if [ "$(start_of "$pgid")" != "$started" ] && [ -n "$(start_of "$pgid")" ]; then
+        rm -f "$DIR/$pgid" # its number now leads another process: the launch has ended
+      else
+        echo "✗ Could not check process group $pgid; kept its record."
+        status=1
+      fi
+      ;;
+    2)
+      echo "✗ Could not check process group $pgid; stopped signalling it and kept its record. Run 'just clean' again."
+      status=1
+      ;;
+    *)
+      echo "✗ Process group $pgid (a devnet this checkout started) is still running; kept its record. Run 'just clean' again."
+      status=1
+      ;;
+  esac
 done
 exit "$status"
