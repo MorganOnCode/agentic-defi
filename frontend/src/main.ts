@@ -445,11 +445,17 @@ async function render(): Promise<void> {
   // card's drip panel and awaited by none of the panels above.
   const vesting = vestingUtxos(input, network === "mainnet" ? 1 : 0);
   vesting.catch(() => {});
+  // A panel whose chain read fails shows that on its own card: no other
+  // panel's failure may take the freeze control off the page.
+  const orError = (title: string, panel: Promise<HTMLElement>) =>
+    panel.catch((err: unknown) =>
+      h("section", { class: "card" }, h("h2", {}, title), h("p", { class: "bad" }, `Could not be read: ${err instanceof Error ? err.message : String(err)}`)),
+    );
   const [fleet, fees, pending, ...agents] = await Promise.all([
-    fleetPanel(d),
-    feesPanel(d, historyByVault),
-    pendingPanel(d, now),
-    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!, vesting)),
+    orError("Fleet", fleetPanel(d)),
+    orError("Protocol fees earned", feesPanel(d, historyByVault)),
+    orError("Waiting for your co-sign", pendingPanel(d, now)),
+    ...d.vaults.map((v) => orError(v.name, agentCard(d, v, now, historyByVault.get(v.name)!, vesting))),
   ]);
   app.replaceChildren(
     h(

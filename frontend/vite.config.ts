@@ -22,10 +22,10 @@ function networkOf(value: string | undefined): Network {
   return name as Network;
 }
 
-// Request headers the relay passes to Koios: no cookie, origin or referer of
-// the local page leaves the machine, and an API key reaches Koios only as the
-// provider's own Authorization header.
-const KOIOS_REQUEST_HEADERS = new Set(["accept", "accept-encoding", "authorization", "content-length", "content-type", "host"]);
+// Request headers the relay passes to Koios: no cookie, origin, referer or
+// Authorization of the local page leaves the machine. Koios gets an
+// Authorization header only from the configured KOIOS_API_KEY.
+const KOIOS_REQUEST_HEADERS = new Set(["accept", "accept-encoding", "content-length", "content-type", "host"]);
 
 function localFiles(network: Network): Plugin {
   // The CLI queues refills per deployment; ids are transaction hashes only.
@@ -84,6 +84,7 @@ export default defineConfig(({ command, mode }) => {
   // environment, which wins: the same order for the page and the relay.
   const env = loadEnv(mode, root, "");
   const network = networkOf(env.CARDANO_NETWORK);
+  const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
   const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};
   return {
     envDir: root,
@@ -111,6 +112,7 @@ export default defineConfig(({ command, mode }) => {
           configure: (proxy) => {
             proxy.on("proxyReq", (req) => {
               for (const name of req.getHeaderNames()) if (!KOIOS_REQUEST_HEADERS.has(name)) req.removeHeader(name);
+              if (koiosKey) req.setHeader("authorization", `Bearer ${koiosKey}`);
             });
             proxy.on("proxyRes", (res) => {
               delete res.headers["set-cookie"];
