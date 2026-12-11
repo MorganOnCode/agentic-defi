@@ -11,7 +11,7 @@ and its [claims table](explainer-script.md#every-claim-and-where-the-repository-
 
 | Day | Verb | What the viewer sees |
 |-----|------|----------------------|
-| Saturday 12 December | **Build** | Morgan runs the rule's tests and the devnet attack suite, and shows what each one refuses |
+| Saturday 12 December | **Build** | Morgan writes one check of the rule from a failing test to a pass, then runs the devnet suite and shows ten selected attacks it refuses |
 | Sunday 13 December | **Understand and learn** | Morgan puts an agent on the vault over MCP, attacks his own design, then runs the final checklist before the deadline |
 | Monday 14 December | **Know** | Morgan explains it cold, without notes, then rehearses the pitch's three questions: who pays, how it earns, why now |
 
@@ -28,10 +28,11 @@ states the pitch rule. The organiser's rule the captain recorded for the
 repository is that all the tests pass and `just frontend` works by the 13th at
 18:00 UTC. The repository is watched and forked only at the deadline.
 
-**Working rule for the three days: stop merging at Sunday 10:00 PM Bangkok
-(3:00 PM UTC)**, three hours before the deadline, so a failure in a last run
-leaves time to revert. Nothing in Monday's videos changes the repository: show
-only what is already in it, and say so if a viewer asks about a later change.
+**Filming target: finish Sunday's recording by 10:00 PM Bangkok (3:00 PM UTC)**,
+three hours before the deadline, so a failure in the last run leaves time to
+act on it. This is advice for the filming schedule, not a rule about the
+repository. Monday's videos show only what is already in the repository, and
+say so if a viewer asks about a later change.
 
 Every live write below spends preprod test ADA only, on the deployment's
 test-only keys. Never show those keys, `off-chain/.env.local`,
@@ -50,32 +51,36 @@ Film the live parts after 7:00 AM, once the daily budget has reset.
 | **Slot** | Saturday, about 9:00 AM |
 | **Length** | 7 to 9 minutes, plus a 45-second vertical cut |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook (first 3 seconds)** | "An AI agent will do whatever you let it. So I wrote the one rule it cannot argue with." |
-| **What Morgan shows** | Building the rule: opening `on-chain/validators/agent_rule.ak` and `on-chain/lib/agent_vault/rule.ak`, naming each check (agent key and expiry, budget per period, owner co-sign above an amount, protocol fee), then running the Aiken tests and the property tests |
-| **Real feature or task** | The `agent_rule` withdraw-0 script and its unit and property tests (`on-chain/validators/agent_rule.test.ak`); `just -f on-chain/Justfile test` |
-| **Learning beat** | Why the fee sits in the same script as the limits: an owner can remove any rule from their own vault, so a fee in a separate script would go with the limits |
+| **Hook (first 3 seconds)** | "One rule an AI agent can't argue with." Then, within 8 seconds: "An agent does whatever you let it, so I wrote the check that decides what it may spend." |
+| **What Morgan shows** | Building a check: in a scratch copy, writing the agent-key expiry check of the rule from a failing test to a passing one, then running the whole Aiken suite on the unchanged working copy. Also names the other checks (agent key, budget per period, owner co-sign above an amount, protocol fee) |
+| **Real feature or task** | The `agent_rule` withdraw-0 script (`on-chain/validators/agent_rule.ak`, logic in `on-chain/lib/agent_vault/rule.ak`) and its unit and property tests (`on-chain/validators/agent_rule.test.ak`, for example `expired_key_rejected`); `just -f on-chain/Justfile test`. The project builds two validators: `agent_rule`, which every vault spend runs, and the optional `drip_forwarder`. The vault, Settings, allow-list, fee cap and vesting scripts are the ContractsLibrary's |
+| **Learning beat** | Why the fee sits in the same script as the limits: the owner can remove any rule from their own vault, so a separate fee rule could be dropped while the limits stayed; in one script, no fee means no limits (README, "How it works") |
 
 Shot list:
 
 1. Face to camera, then cut to the editor on `agent_rule.ak` (3 seconds).
 2. Scroll the rule's checks with a caption naming each one.
 3. Terminal: `just -f on-chain/Justfile test`, passing output held for a second.
-4. Break a check on purpose in a scratch copy, rerun, show the failing test,
-   then restore it (the failure is the payoff; do not leave the break in the
-   working copy).
+4. In a scratch copy of the repository (never the working copy), replace the
+   body of the expiry check with a stub that always passes, so the test
+   `expired_key_rejected` fails. Show the failing test, then write the check
+   back from the spec's Rule 1 (the validity range ends by `expires_at`,
+   strictly before it when the upper bound is inclusive) until the test
+   passes. This is the visible build. Delete the scratch copy afterwards; the
+   shipped project is unchanged.
 5. End on the spec's threat-model heading in `spec/agent-vault.md` as a
    teaser for tomorrow.
 
-### Video 2: "I sent every attack I could think of at my own chain"
+### Video 2: "I sent ten attacks at my own chain"
 
 | | |
 |---|---|
 | **Slot** | Saturday, about 2:00 PM |
 | **Length** | 6 to 8 minutes, with the wait cut or sped up; plus a 60-second vertical cut |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook** | "Ten attacks, one local blockchain. I wrote down which ones I think will get through." |
-| **What Morgan shows** | Predicting, then running, the devnet attack suite on a local Yaci DevKit devnet; reading each result aloud |
-| **Real feature or task** | `CARDANO_INIT_REQUIRE_DEVNET=1 just test`, which runs the Aiken tests, the client tests and the devnet end-to-end suite and fails rather than skips the devnet. It sends each attack in the spec: over budget, backdated period, expired key, wrong agent key, frozen fleet, missing co-sign, underpaid fee, fee to the wrong address, one fee output for two vaults, and fee values above the ceiling |
+| **Hook** | "Ten attacks, one chain. Guess which get through." Then: "I wrote down my guesses first." |
+| **What Morgan shows** | Predicting, then running, the devnet suite on a local Yaci DevKit devnet, and reading aloud ten selected attack cases from it. The suite and spec hold more than these ten (for example early fee changes and diverted drip claims); say "ten of them" on camera |
+| **Real feature or task** | `CARDANO_INIT_REQUIRE_DEVNET=1 just test`, which runs the Aiken tests, the client tests and the devnet end-to-end suite and fails rather than skips the devnet. It sends the spec's attacks to a node. The ten selected here are: over budget, backdated period, expired key, wrong agent key, frozen fleet, missing co-sign, underpaid fee, fee to the wrong address, one fee output for two vaults, and fee values above the ceiling |
 | **Learning beat** | The difference between a unit test and a node refusing a transaction: the suite checks that the node itself says no |
 
 Shot list:
@@ -104,24 +109,30 @@ video and show the Aiken tests instead; do not claim a pass that did not run.
 | **Slot** | Sunday, about 9:00 AM |
 | **Length** | 5 to 7 minutes, plus a 45-second vertical cut |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook** | "I'm going to let an AI spend money. Test money. And watch the chain stop it." |
-| **What Morgan shows** | Learning how an agent uses the vault through MCP: starting the server, listing the four tools, and calling `vault_budget`, `vault_pay`, and a payment refused for being past the budget |
-| **Real feature or task** | `just -f mcp/Justfile serve agent-1` from the repository root; the four tools `vault_budget`, `vault_refill`, `vault_pay` and `vault_pending`; the server holds only agent-1's key and never reads the owner's or the protocol's |
-| **Learning beat** | What a model calling the tools can and cannot do: it can spend no more than the vault allows, however it is prompted, because the vault checks every limit on chain |
+| **Hook** | "I'll let an AI spend. Watch what stops it." Then: "Test money, and the chain's rules." |
+| **What Morgan shows** | Learning how an agent uses the vault through MCP: starting the server, listing the four tools, a small `vault_budget` and `vault_pay`, a refill above the co-sign amount that waits for the owner, and, separately, the rule refusing an over-budget refill with the non-submitting `just try agent-1 100` |
+| **Real feature or task** | `just -f mcp/Justfile serve agent-1` from the repository root; the four tools `vault_budget`, `vault_refill`, `vault_pay` and `vault_pending`; the server holds only agent-1's key and never reads the owner's or the protocol's; `just try` and `just pending` and `just cosign <id>` in `off-chain/` |
+| **Learning beat** | The float and the vault are different. `vault_pay` pays a seller from the agent's float, refilling first when needed, so a payment can succeed from the float even when the vault's budget left is smaller; an error from the client that a payment is unaffordable is not the chain refusing a transaction. What the chain checks is each refill out of the vault: budget per period, the owner co-sign above an amount, the key's expiry and the fee |
 
 Shot list:
 
-1. Cold open: the model's request for more than its budget, with the refusal
-   visible (3 seconds).
+1. Cold open: the `just try agent-1 100` refusal in red, "Refused by the
+   on-chain rules" (3 seconds). Show the command and its output, not the key.
 2. The MCP client's tool list, four names highlighted.
-3. `vault_budget`, then a small `vault_pay`; cut to the explorer and show the
-   transaction.
-4. The over-budget call and its refusal; read the error aloud.
-5. `just pending` in `off-chain/`: show a refill above the co-sign amount
-   waiting for the owner, then `just cosign <id>`.
+3. `vault_budget`, then a small `vault_pay` to the stand-in seller, which pays
+   from the float; cut to the explorer and show the transaction. Say aloud
+   that this payment came from the float, not the vault.
+4. `vault_refill` with an amount above 10 ADA that still fits the budget left
+   (11 ADA is 11000000, in the smallest unit), then `vault_pending`, which
+   shows the refill waiting for the owner. This step creates the request.
+5. In `off-chain/`, `just pending` to list that request's id, then
+   `just cosign <id>` with that id; cut to the explorer. The refill needs
+   budget left of at least about 12.14 ADA (11 ADA plus the 1.14 ADA fee). If
+   less is left, show the recorded co-signed refill instead (step 9 of the
+   walkthrough's part 2) and say so.
 
 Amounts are in the budget asset's smallest unit; say so on screen. Use an
-amount well inside the budget left, so the payment goes through.
+amount well inside the budget left for the small payment.
 
 ### Video 4: "How I would steal from my own project"
 
@@ -130,7 +141,7 @@ amount well inside the budget left, so the payment goes through.
 | **Slot** | Sunday, about 1:00 PM |
 | **Length** | 5 to 6 minutes |
 | **Platform** | Long form on a video site, with a 60-second vertical cut of the "what it does not protect" list |
-| **Hook** | "Here are four ways my project can still lose money. None of them are bugs." |
+| **Hook** | "Four ways my project can still lose money." Then: "None of them are bugs." |
 | **What Morgan shows** | Understanding the limits: working through the threat model in `spec/agent-vault.md` and the README's "What it may and may not claim" table, aloud |
 | **Real feature or task** | The loss limit (float plus the budget each period, until the key expires or the owner freezes the fleet), the freeze, and what the spec lists as out of scope |
 | **Learning beat** | Stating a limit is part of the design. The four: a stolen owner key is not covered; a stolen agent key still takes the float plus one budget per period; a freeze stops vault spends but not what is in the float; payments from the float are bounded by the refill rules and not checked one by one. Say separately that nothing here is audited |
@@ -152,7 +163,7 @@ Shot list:
 | **Slot** | Sunday, about 6:00 PM to 9:00 PM, recorded live in one take and cut afterwards |
 | **Length** | 6 to 8 minutes, plus a 30-second vertical cut of the final green run |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook** | "Seven hours until the deadline. This is everything that has to be true before I stop." |
+| **Hook** | "Seven hours left. Everything must be true." Then: "This is the checklist before I stop." |
 | **What Morgan shows** | Knowing the project is ready: running the final form's conditions from a clean checkout, each one on screen |
 | **Real feature or task** | `just build`, `CARDANO_INIT_REQUIRE_DEVNET=1 just test` and `just frontend` from the repository root; the README's deployed addresses and policy IDs; `.env.example`; the first commit being cardano-init's untouched output; the pitch PDF at `pitch/pitch.pdf`; ContractsLibrary v0.2.0 named in the README |
 | **Learning beat** | Why the checklist runs from a fresh clone, not the working copy: only what is committed counts |
@@ -168,11 +179,10 @@ Shot list:
    provider.
 5. The README's preprod table scrolled past, the `first commit` shown with
    `git log --reverse`, and `pitch/pitch.pdf` opened.
-6. The last frame: the committed hash. Post only after the checks pass, and do
-   not merge after 10:00 PM Bangkok.
+6. The last frame: the committed hash. Post only after the checks pass.
 
-Record Video 5 early enough that its own filming does not run past the
-working rule's 10:00 PM stop.
+Aim to finish recording Video 5 by the 10:00 PM Bangkok filming target, so a
+failure in a last run leaves time to act on it.
 
 ---
 
@@ -190,7 +200,7 @@ Bangkok), and the recorded call is on the 15th.
 | **Slot** | Monday, about 10:00 AM |
 | **Length** | 4 to 5 minutes, plus a 60-second vertical cut of the cleanest take |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed. Pin the [explainer](explainer-script.md) cuts beside it |
-| **Hook** | "If you can't explain it in sixty seconds, you don't know it. Here is my sixty seconds, cold." |
+| **Hook** | "Explain it in sixty seconds, no notes." Then: "If you can't, you don't know it." |
 | **What Morgan shows** | Knowing: explaining the project cold to the camera, then checking the take line by line against the README and the spec, with any wrong line marked on screen |
 | **Real feature or task** | The explainer's [60-second cut](explainer-script.md#cut-a-60-seconds-vertical) as the standard; the README's "What it may and may not claim" table as the check |
 | **Learning beat** | The gap between the first take and the checked one, named out loud |
@@ -210,7 +220,7 @@ Shot list:
 | **Slot** | Monday, about 2:00 PM |
 | **Length** | 6 to 8 minutes, plus a 60-second vertical cut of the "how it earns" answer |
 | **Platform** | Long form on a video site; the vertical cut on a short-video feed |
-| **Hook** | "The judges ask one question: where does the money come from? Here are my three answers, and the one I'm least sure of." |
+| **Hook** | "Where does the money come from?" Then: "Here are my three answers, and the one I'm least sure of." |
 | **What Morgan shows** | Rehearsing the pitch call aloud, page by page, from `pitch/talk-track.md` and `pitch/pitch.pdf` |
 | **Real feature or task** | The pitch's three answers: who pays (a DAO or team treasury first, agent operators second), how it earns (the protocol fee on every refill: the larger of 0.5% and the floor, 1 ADA for an ADA vault, 1.14 ADA on a small refill), and why now (the AlphaGrowth audit's finding of no policy-bounded agentic wallet on Cardano); the [prepared answers](../video-script.md#prepared-answers) |
 | **Learning beat** | Which answer was weakest on the first run-through, and the sentence that fixed it; the fee is test ADA on preprod and is not revenue yet |
@@ -251,3 +261,6 @@ Shot list:
    in the audio.
 4. The description names Morgan as the only author, with the repository link.
 5. Each transaction hash on screen opens on the explorer.
+6. The paid API is called a stand-in wherever it appears, the float is never
+   called the vault, and the disbursement trail is described as what the
+   provider could read, with its completeness warning.
