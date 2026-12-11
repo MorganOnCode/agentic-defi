@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { blockfrostAt } from "./providers.js";
+import { blockfrostAt, requestRate } from "./providers.js";
 
 // The captain's Demeter key allows 5 requests a second, shared by the console,
 // the owner signer, the agent, the seller and other work on the same key: each
@@ -52,15 +52,42 @@ describe("requests to a shared Blockfrost key", () => {
     for (const t of arrivals) expect(arrivals.filter((u) => u >= t && u < t + 1000).length).toBeLessThanOrEqual(4);
   });
 
-  it("waits and sends a read again when the key's limit answers 429", async () => {
-    let seen = 0;
+  it("waits until a dated Retry-After before sending anything again, then sends the read again", async () => {
+    const arrivals: number[] = [];
+    let releaseAt = 0;
     const origin = await serve((_req, res) => {
-      seen += 1;
-      if (seen <= 2) return res.writeHead(429, { "retry-after": "1", "content-type": "application/json" }).end('{"status_code":429,"error":"Project Over Limit"}');
+      arrivals.push(Date.now());
+      if (arrivals.length === 1) {
+        // An HTTP-date two seconds ahead (whole seconds, as the header carries).
+        releaseAt = (Math.floor(Date.now() / 1000) + 3) * 1000;
+        return res
+          .writeHead(429, { "retry-after": new Date(releaseAt).toUTCString(), "content-type": "application/json" })
+          .end('{"status_code":429,"error":"Project Over Limit"}');
+      }
       res.end(JSON.stringify(latest));
     });
     const provider = providerAt("https://retry-test.example-port.dmtr.host", origin, 5);
-    await expect(provider.get("blocks/latest")).resolves.toEqual(latest);
-    expect(seen).toBe(3);
+    // A second read queued behind the refused one waits for the same deadline.
+    const [first, second] = await Promise.all([provider.get("blocks/latest"), provider.get("blocks/latest")]);
+    expect([first, second]).toEqual([latest, latest]);
+    expect(arrivals).toHaveLength(3);
+    for (const t of arrivals.slice(1)) expect(t).toBeGreaterThanOrEqual(releaseAt);
   }, 15_000);
+
+  it("does not send a refused transaction submit again", async () => {
+    let posts = 0;
+    const origin = await serve((req, res) => {
+      if (req.method === "POST") posts += 1;
+      res.writeHead(429, { "retry-after": "1", "content-type": "application/json" }).end('{"status_code":429,"error":"Project Over Limit"}');
+    });
+    const provider = providerAt("https://submit-test.example-port.dmtr.host", origin, 5);
+    await expect(provider.submitTx("84a400818258200000000000000000000000000000000000000000000000000000000000000000000181a2")).rejects.toBeDefined();
+    expect(posts).toBe(1);
+  });
+
+  it("refuses a rate that is not above 0 and at most the key's 5", () => {
+    for (const bad of ["-1", "0", "Infinity", "6", "fast"]) expect(() => requestRate(bad, 1)).toThrow("BLOCKFROST_MAX_RPS");
+    expect(requestRate("", 1)).toBe(1);
+    expect(requestRate("2.5", 1)).toBe(2.5);
+  });
 });

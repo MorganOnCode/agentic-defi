@@ -43,44 +43,75 @@ export function blockfrostAt(url: string, key: string, maxPerSecond = 1): Blockf
   return provider;
 }
 
-type AxiosConfig = { _retries?: number };
+type AxiosConfig = { _retries?: number; method?: string };
 type AxiosLike = {
   defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
   interceptors: {
     request: { use(f: (c: AxiosConfig) => Promise<AxiosConfig>): void };
-    response: { use(ok: (r: unknown) => unknown, fail: (e: { config?: AxiosConfig; response?: { status?: number; headers?: Record<string, string> } }) => unknown): void };
+    response: {
+      use(ok: (r: unknown) => unknown, fail: (e: { config?: AxiosConfig; response?: { status?: number; headers?: Record<string, string> } }) => unknown): void;
+    };
   };
   request(c: AxiosConfig): Promise<unknown>;
 };
 
-// A Demeter key allows 5 requests a second, shared by every process using it
-// (the console page, the owner signer and its CLI, the agent, the seller and
-// other work on the same key). Each process sends at most `maxPerSecond`,
-// spaced evenly, through one schedule per endpoint however many providers it
-// makes; an answer of 429 waits and is sent again rather than failing the
-// read or the submit it belongs to (a 429 is refused before it is processed).
-const nextSlot = new Map<string, number>();
+// A Demeter key allows 5 requests a second across everything using it. Each
+// process sends at most `maxPerSecond` to an endpoint, on one schedule however
+// many providers it makes; processes and browser tabs do not share a
+// schedule, so the key's total is the sum of their rates (see the README).
+// Requests leave one at a time: each no sooner than one gap after the previous
+// one actually left, so a paused tab or a stalled loop never sends a burst.
+// A 429 holds every request of the process until its Retry-After (seconds or
+// a date) has passed. A refused read is sent again. A refused submit (POST) is
+// not: a 429 does not prove the transaction was not received, so its caller
+// reconciles by the transaction's hash.
+type Schedule = { turn: Promise<void>; lastSent: number; holdUntil: number };
+const schedules = new Map<string, Schedule>();
 const RETRIES_ON_429 = 6;
 
+/** Requests a second for one process: above 0 and at most the key's 5. */
+export function requestRate(value: string | number | undefined, fallback: number): number {
+  if (value === undefined || String(value).trim() === "") return fallback;
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 5) throw new Error(`BLOCKFROST_MAX_RPS must be a number above 0 and at most 5, not "${value}"`);
+  return rate;
+}
+
+/** How long a 429's Retry-After asks to wait, in ms; null when it says nothing usable. */
+export function retryAfterMs(header: string | undefined, now: number): number | null {
+  const text = (header ?? "").trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  return text === "" || Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
 function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): void {
-  // A tenth wider than an even split: requests sent on schedule can arrive a
-  // little closer together, and one more in a second is over the limit.
-  const gapMs = 1100 / maxPerSecond;
-  http.interceptors.request.use(async (config) => {
-    const now = Date.now();
-    const slot = Math.max(now, nextSlot.get(endpoint) ?? 0);
-    nextSlot.set(endpoint, slot + gapMs);
-    if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
-    return config;
+  // A tenth wider than an even split: requests can arrive a little closer
+  // together than they left, and one more in a second is over the limit.
+  const gapMs = 1100 / requestRate(maxPerSecond, 1);
+  const schedule = schedules.get(endpoint) ?? { turn: Promise.resolve(), lastSent: Number.NEGATIVE_INFINITY, holdUntil: 0 };
+  schedules.set(endpoint, schedule);
+  http.interceptors.request.use((config) => {
+    const mine = schedule.turn.then(async () => {
+      // Re-read after each wait: a 429 answered meanwhile moves holdUntil.
+      for (let wait; (wait = Math.max(schedule.lastSent + gapMs, schedule.holdUntil) - Date.now()) > 0; ) {
+        await new Promise((r) => setTimeout(r, wait));
+      }
+      schedule.lastSent = Date.now();
+    });
+    schedule.turn = mine;
+    return mine.then(() => config);
   });
   http.interceptors.response.use(
     (r) => r,
     async (err) => {
       const config = err.config;
-      if (err.response?.status !== 429 || !config || (config._retries ?? 0) >= RETRIES_ON_429) throw err;
-      config._retries = (config._retries ?? 0) + 1;
-      const after = Number(err.response.headers?.["retry-after"]);
-      await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? after * 1000 : 500 * 2 ** config._retries!));
+      if (err.response?.status !== 429 || !config) throw err;
+      const tries = config._retries ?? 0;
+      const asked = retryAfterMs(err.response.headers?.["retry-after"], Date.now());
+      schedule.holdUntil = Math.max(schedule.holdUntil, Date.now() + (asked ?? 1000 * 2 ** tries));
+      if ((config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
+      config._retries = tries + 1;
       return http.request(config);
     },
   );
