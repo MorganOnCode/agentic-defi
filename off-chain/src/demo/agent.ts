@@ -7,6 +7,7 @@ import {
   loadEnv,
   queueWriter,
   resolveNetwork,
+  waitForRefill,
   waitForTx,
   walletFromMnemonic,
 } from "../node.js";
@@ -69,7 +70,7 @@ for (let i = 1; i <= Number(callsArg); i++) {
   }
   const s = await client.status();
   console.log(`call ${i}: price ${show(BigInt(price))}; float ${show(s.float)}, budget left ${show(s.budgetLeft)}`);
-  const payment = await client.pay(payTo, BigInt(price), (h) => waitForTx(provider, h));
+  const payment = await client.pay(payTo, BigInt(price), (h) => waitForRefill(provider, h, client.vault));
   if (payment.status === "needs-cosign") {
     console.log(`  the refill needs the owner's co-sign: queued ${payment.pending.id}; stopping`);
     break;

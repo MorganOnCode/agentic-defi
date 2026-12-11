@@ -375,6 +375,21 @@ export async function waitForTx(
   throw new Error(`tx ${txHash} was not confirmed in time`);
 }
 
+/**
+ * Wait until a refill is readable where its next users look: the float's
+ * address (a payment builds from it) and the vault's (the budget read and the
+ * next refill start from its continuation). Each address index can lag the
+ * transaction index on a public provider.
+ */
+export async function waitForRefill(
+  provider: ChainProvider,
+  txHash: string,
+  vault: { address: string; deployment: { float: string } },
+): Promise<void> {
+  await waitForTx(provider, txHash, vault.deployment.float);
+  await waitForTx(provider, txHash, vault.address);
+}
+
 /** On a local Yaci devnet, fund an address from its faucet (amount in ADA). */
 export async function topupOnDevnet(provider: ChainProvider, address: string, ada: string): Promise<boolean> {
   if (provider instanceof YaciProvider) {

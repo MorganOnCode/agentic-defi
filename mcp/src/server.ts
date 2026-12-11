@@ -39,8 +39,9 @@ function payView(r: PayResult) {
 }
 
 /**
- * An MCP server over one agent client. `wait` resolves once a transaction is
- * on chain; `vault_pay` waits for a refill before paying from the float.
+ * An MCP server over one agent client. `wait` resolves once a refill can be
+ * read at the float's and the vault's addresses; vault_refill and vault_pay
+ * wait for a refill before answering or paying from the float.
  * `pending` reads the owner's co-sign queue, the one `onCosign` writes to,
  * each file checked on its own (readPendingQueue in the off-chain package).
  */

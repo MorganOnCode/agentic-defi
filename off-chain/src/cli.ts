@@ -24,6 +24,7 @@ import {
   resolveNetwork,
   updateDeployment,
   secret,
+  waitForRefill,
   waitForTx,
   walletFromMnemonic,
 } from "./node.js";
@@ -389,7 +390,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       console.log(`Above the co-sign amount: waiting for the owner (just cosign ${r.pending.id})`);
       return;
     }
-    await waitForTx(c.provider, r.txHash);
+    await waitForRefill(c.provider, r.txHash, vault);
     logTx(d, `agent ${name} refill ${showBudget(vault.deployment, r.amount)}`, r.txHash);
   },
 
@@ -398,7 +399,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const vault = vaultOf(c, d, name!);
     const client = new AgentClient(vault, await agentWallet(c, name!), { onCosign: queueWriter(d) });
-    const r = await client.pay(to!, toBudget(vault.deployment, amount!), (h) => waitForTx(c.provider, h));
+    const r = await client.pay(to!, toBudget(vault.deployment, amount!), (h) => waitForRefill(c.provider, h, vault));
     if (r.status === "needs-cosign") {
       console.log(`The float is short and its refill needs the owner: just cosign ${r.pending.id}, then pay again`);
       return;

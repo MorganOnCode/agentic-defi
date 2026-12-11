@@ -8,7 +8,7 @@ import {
   readPendingQueue,
   queueWriter,
   resolveNetwork,
-  waitForTx,
+  waitForRefill,
   walletFromMnemonic,
 } from "agentic-defi-off-chain/node";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -44,4 +44,4 @@ if (!mnemonic) {
 }
 const vault = new Vault({ provider, network }, v, contextOf(d));
 const client = new AgentClient(vault, await walletFromMnemonic(provider, env.networkId, mnemonic), { onCosign: queueWriter(d) });
-await vaultServer(client, (h) => waitForTx(provider, h), async () => readPendingQueue(d)).connect(new StdioServerTransport());
+await vaultServer(client, (h) => waitForRefill(provider, h, vault), async () => readPendingQueue(d)).connect(new StdioServerTransport());
