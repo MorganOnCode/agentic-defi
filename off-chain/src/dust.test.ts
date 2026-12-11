@@ -5,12 +5,13 @@
 
 import { readFileSync } from "node:fs";
 
-import { type IFetcher, mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
+import { applyCborEncoding, type IFetcher, mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { contextOf, parseDeployment } from "./deployment.js";
-import { decodeMappingDatum, DustLink, midnightMappingScript } from "./dust.js";
+import { decodeMappingDatum, DustLink, midnightMappingScript, mintTestNight } from "./dust.js";
 import { bech32mEncode, dustAddressText, dustKeyBytes, formatNight } from "./dust-key.js";
+import { TEST_CNIGHT_PREPROD_CODE } from "./midnight-mapping.js";
 import { Vault } from "./vault.js";
 
 // Read from Cardano preprod at Midnight's mapping validator: a registration
@@ -63,6 +64,15 @@ describe("Midnight DUST link", () => {
     const link = () => new DustLink({ provider, network: "preprod" }, vault("preprod"), { nightUnit: "ab".repeat(28) + "4e49474854" });
     expect(link).toThrow(/Only a local devnet/);
     expect(new DustLink({ provider, network: "preprod" }, vault("preprod")).nightUnit).toBe("d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1");
+  });
+
+  // Review of the preprod registration: minting must be pinned to preprod,
+  // since network id 0 alone also matches preview and a local devnet.
+  it("mints test cNIGHT under Midnight's preprod policy, and on preprod only", async () => {
+    expect(resolveScriptHash(applyCborEncoding(TEST_CNIGHT_PREPROD_CODE), "V3")).toBe("d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1");
+    const payer = {} as never;
+    await expect(mintTestNight({ provider, network: "preview" }, payer, 1_000_000n)).rejects.toThrow(/preprod only/);
+    await expect(mintTestNight({ provider, network: "mainnet" }, payer, 1_000_000n)).rejects.toThrow(/preprod only/);
   });
 
   it("takes a DUST address Midnight's node accepts, as hex or bech32m", () => {

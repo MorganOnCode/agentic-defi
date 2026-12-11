@@ -129,6 +129,9 @@ drip-status name: _ready
 dust-init name: _ready
     npx tsx src/cli.ts dust-init {{name}}
 
+dust-mint stars: _ready
+    npx tsx src/cli.ts dust-mint {{stars}}
+
 dust-night name stars: _ready
     npx tsx src/cli.ts dust-night {{name}} {{stars}}
 

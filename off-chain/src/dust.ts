@@ -24,7 +24,7 @@ import { deregisterWithdrawalScript, registerWithdrawalScript, SETTINGS_TOKEN_NA
 
 import { bundledBlueprint, findValidator } from "./blueprint.js";
 import { dustKeyBytes } from "./dust-key.js";
-import { MAPPING_ENTRY_LOVELACE, MIDNIGHT_MAPPING_TESTNET_CODE } from "./midnight-mapping.js";
+import { MAPPING_ENTRY_LOVELACE, MIDNIGHT_MAPPING_TESTNET_CODE, TEST_CNIGHT_PREPROD_CODE } from "./midnight-mapping.js";
 import { type ChainInput, VAULT_TOKEN_NAME, type Vault } from "./vault.js";
 
 // The Midnight DUST link (spec/agent-vault.md, "Midnight DUST link"): the
@@ -77,6 +77,27 @@ export function dustNetworkOf(input: ChainInput): DustNetwork {
   if (c.networkId === 0 && (c.name === "preprod" || c.name === "devnet")) return c.name;
   throw new Error(
     `The DUST link runs on Cardano preprod (or a local devnet for tests), not ${c.name ?? "this network"}: Midnight's mapping validator differs elsewhere`,
+  );
+}
+
+/**
+ * Mint test cNIGHT to `payer` from Midnight's always-true test policy, on
+ * Cardano preprod only: the policy is public test money, but a NIGHT unit
+ * minted on any other network would be a stand-in this client counts as
+ * NIGHT nowhere.
+ */
+export async function mintTestNight(input: ChainInput, payer: TxWallet, stars: bigint): Promise<BuiltTx> {
+  if (networkConfig(input.network).name !== "preprod") throw new Error("Test cNIGHT is minted on Cardano preprod only");
+  if (stars <= 0n || stars > 1_000_000_000n) throw new Error("Mint between 1 Star and 1,000 NIGHT of test cNIGHT");
+  const script: PlutusScript = { code: applyCborEncoding(TEST_CNIGHT_PREPROD_CODE), version: "V3" };
+  if (resolveScriptHash(script.code, script.version) !== PREPROD_NIGHT_UNIT) throw new Error("The test cNIGHT policy's code does not hash to its policy id");
+  const to = await payer.getChangeAddress();
+  return new TxBuilder({ network: input.network, provider: input.provider }).build(
+    [
+      mint.plutus({ script, redeemer: { data: mConStr0([]) }, assets: { "": stars } }),
+      output({ address: to, value: [{ unit: PREPROD_NIGHT_UNIT, quantity: stars.toString() }] }),
+    ],
+    { payer },
   );
 }
 

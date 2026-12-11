@@ -19,3 +19,12 @@ export const MIDNIGHT_MAPPING_TESTNET_HASH = "7e69087d98fac5869eac14e13dfb6f9822
 
 /** The lovelace Midnight's dApp locks with each mapping entry. */
 export const MAPPING_ENTRY_LOVELACE = 1_586_080n;
+
+// Midnight's test cNIGHT minting policy (`tcnight_mint_infinite`), also
+// Apache-2.0 under the same unmodified licence file: an always-true policy,
+// so anyone may mint test cNIGHT on preprod. Copied byte for byte from the
+// preprod blueprint of midnight-reserve-contracts
+// (validators/test_cnight_no_audit.ak).
+
+/** The test cNIGHT policy's compiled code, a blueprint's single CBOR wrapping. */
+export const TEST_CNIGHT_PREPROD_CODE = "585501010029800aba2aba1aab9eab9cab9a4888896600330013371e6e50dd99802180298019baa006488100a50a514005149a2a660049211856616c696461746f722072657475726e65642066616c7365001365640041";

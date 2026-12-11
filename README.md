@@ -230,6 +230,7 @@ it refuses mainnet, whose mapping validator is another script.
 
 ```bash
 just dust-init agent-1                      # register agent-1's link, once
+just dust-mint <stars>                      # preprod only: mint test cNIGHT to the owner from Midnight's open test policy
 just dust-night agent-1 <stars>             # the owner sends test cNIGHT (1 NIGHT = 1,000,000 Stars)
 just dust-link agent-1 <DUST address>       # link it to the agent's DUST address
 just dust-move agent-1 <DUST address>       # move the link to another DUST address

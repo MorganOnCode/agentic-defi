@@ -5,7 +5,7 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluat
 import { AgentClient, cosignAndSubmit, floatHoldings, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { Drip, dripSummary, releasable } from "./drip.js";
-import { DustLink, refOf } from "./dust.js";
+import { DustLink, mintTestNight, refOf } from "./dust.js";
 import { dustAddressText, formatNight } from "./dust-key.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
@@ -518,6 +518,13 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
     logTx(d, `DUST link for ${name} registered (${link.hash}); its NIGHT address is ${link.nightAddress}`, await send(c, await link.register(await ownerWallet(c))));
+  },
+
+  /** dust-mint <stars>: mint test cNIGHT, in Stars, to the owner from Midnight's open test policy; preprod only. */
+  async "dust-mint"(c, [stars]) {
+    if (!stars || !/^[0-9]+$/.test(stars)) throw new Error("usage: dust-mint <stars>  (1,000,000 Stars = 1 NIGHT)");
+    const d = record(c);
+    logTx(d, `${formatNight(BigInt(stars))} (${stars} Stars) of test cNIGHT minted to the owner`, await send(c, await mintTestNight(c.input, await ownerWallet(c), BigInt(stars))));
   },
 
   /** dust-night <name> <stars>: the owner sends test cNIGHT, in Stars (1,000,000 per NIGHT), to the vault's NIGHT address. */
