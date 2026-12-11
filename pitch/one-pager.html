@@ -5,8 +5,9 @@
 <title>devex-hackathon one-pager</title>
 <style>
   /* The pitch reduced to one A4 page, in the homepage's look: a night-indigo
-     header with its mascot, light body for reading and printing. Every figure
-     on this page is stated in the repository README. */
+     header with its mascot, light body for reading and printing. Every measured
+     figure on this page is stated in the repository README; the proposed $49
+     console price is the pitch's own proposal, from its slide 10. */
   @font-face { font-family: "Inter Pitch"; src: url("assets/inter-400.woff2") format("woff2"); font-weight: 400; font-style: normal; }
   @font-face { font-family: "Inter Pitch"; src: url("assets/inter-600.woff2") format("woff2"); font-weight: 600; font-style: normal; }
   @font-face { font-family: "Inter Pitch"; src: url("assets/inter-700.woff2") format("woff2"); font-weight: 700; font-style: normal; }
@@ -26,16 +27,16 @@
   .mono { font-family: "Liberation Mono", ui-monospace, monospace; font-size: 0.92em; }
   .k { font-size: 6.8pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin: 0 0 1.6mm; }
 
-  header { position: relative; height: 53mm; padding: 9.5mm 12mm 0; color: var(--night-fg);
+  header { position: relative; height: 50mm; padding: 8.5mm 12mm 0; color: var(--night-fg);
     background: radial-gradient(circle at 80% 48%, #2c2766 0, #17143a 30%, var(--night) 64%); }
   header .eb { font-size: 7pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent-soft); font-weight: 600; margin: 0 0 3mm; }
   header h1 { font-size: 23pt; line-height: 1.1; letter-spacing: -0.02em; font-weight: 700; margin: 0; width: 112mm; color: var(--night-fg); }
   header h1 span { color: var(--accent-soft); }
-  header .sub { font-size: 9.4pt; line-height: 1.45; color: var(--night-muted); width: 112mm; margin-top: 3.5mm; }
-  header img.mascot { position: absolute; right: 10mm; top: 7mm; width: 60mm; }
+  header .sub { font-size: 9.2pt; line-height: 1.45; color: var(--night-muted); width: 118mm; margin-top: 3.5mm; }
+  header img.mascot { position: absolute; right: 11mm; top: 6mm; width: 56mm; }
   header img.o { position: absolute; }
 
-  main { flex: 1; padding: 6mm 12mm 0; display: flex; flex-direction: column; gap: 3.9mm; }
+  main { flex: 1; padding: 6mm 12mm 0; display: flex; flex-direction: column; gap: 3.5mm; }
   .proofs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
   .proof { background: var(--accent-dim); border-radius: 2.6mm; padding: 2.6mm 3.2mm; }
   .proof b { display: block; font-size: 16pt; line-height: 1.05; font-weight: 700; letter-spacing: -0.02em; color: var(--accent); margin-bottom: 1.2mm; }
@@ -54,6 +55,8 @@
   .tools span { font-size: 7.6pt; font-weight: 600; color: var(--ink); background: var(--panel); border: 0.25mm solid var(--line); border-radius: 99px; padding: 0.8mm 2.6mm; }
   .check { display: grid; grid-template-columns: 1fr 22mm; gap: 5mm; align-items: center; }
   .check svg { width: 22mm; height: 22mm; display: block; }
+  a { color: inherit; text-decoration: none; }
+  a.mono, a strong { color: var(--accent); }
   footer { padding: 0 12mm 8mm; display: flex; justify-content: space-between; gap: 6mm; font-size: 6.8pt; color: var(--ink-3); }
   footer span { border-top: 0.25mm solid var(--line); padding-top: 1.6mm; flex: 1; }
   footer span:last-child { text-align: right; flex: none; }
@@ -65,11 +68,11 @@
   <header>
     <img class="o" src="assets/orb-pink.png" alt="" style="right: 74mm; top: 8mm; width: 5mm;">
     <img class="o" src="assets/star.png" alt="" style="right: 6mm; top: 5mm; width: 5.5mm;">
-    <img class="o" src="assets/orb-blue.png" alt="" style="right: 9mm; top: 41mm; width: 4.6mm;">
+    <img class="o" src="assets/orb-blue.png" alt="" style="right: 9mm; top: 38mm; width: 4.6mm;">
     <img class="mascot" src="assets/core.png" alt="The project's round robot mascot">
     <p class="eb">Cardano DevX Hackathon · devex-hackathon · one page</p>
     <h1>Give the agent a budget, <span>not the treasury.</span></h1>
-    <p class="sub">Budget accounts for DAO and team treasuries that let AI agents pay for APIs, data and compute, with limits the chain enforces and one switch that stops every agent.</p>
+    <p class="sub">Budget accounts for a treasury's AI agents: limits the chain enforces, and one switch that stops every agent drawing on its vault.</p>
   </header>
 
   <main>
@@ -80,7 +83,7 @@
       </div>
       <div>
         <p class="k">What it does</p>
-        <p>Each agent gets a <strong>vault</strong> on the ContractsLibrary smart wallet. A hijacked agent key takes at most its float plus its <strong>budget each period</strong>, until the key expires or the owner freezes the fleet. Spends above a set amount need an <strong>owner co-sign</strong>, and the owner can <strong>always close a vault</strong>. No server holds a key.</p>
+        <p>Each agent gets a <strong>vault</strong> on the ContractsLibrary smart wallet. A hijacked agent key takes at most its float plus its <strong>budget each period</strong>, until the key expires or the owner freezes the fleet. Vault spends above a set amount need an <strong>owner co-sign</strong>, and the owner can <strong>always close a vault</strong>. The agent never holds the owner key.</p>
       </div>
     </div>
 
@@ -88,12 +91,12 @@
       <p class="k">Three proofs, measured on the preprod test network</p>
       <div class="proofs">
         <div class="proof"><b>88 s</b><p>from the freeze command to the freeze applying on preprod. On a local devnet the next agent spend was refused after 23 s.</p></div>
-        <div class="proof"><b>1.14 ADA</b><p>protocol fee on each small refill: 0.5% of the refill, at least the 1 ADA floor. The run earned 4.55 test ADA from four refills.</p></div>
+        <div class="proof"><b>1.14 ADA</b><p>fee on each small refill: the 1 ADA floor, raised to the ledger's minimum output. The run earned 4.55 test ADA from four refills.</p></div>
         <div class="proof"><b>1 command</b><p><span class="mono">just frontend</span> opens the treasury console against preprod. <span class="mono">just test</span> with a devnet sends each attack in the spec to the node.</p></div>
       </div>
     </div>
 
-    <figure aria-label="How it works: the owner funds a vault; every agent spend passes agent_rule and three library rules; refills go to the agent float, which pays sellers, and a fee goes to the protocol treasury">
+    <figure aria-label="How it works: the owner funds a vault; every agent spend from the vault passes agent_rule and three library rules; refills go to the agent float, which pays sellers, and a fee goes to the protocol treasury">
       <p class="k">How it works</p>
       <svg viewBox="0 0 700 132" width="100%">
         <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6a6787"/></marker></defs>
@@ -133,7 +136,7 @@
       </div>
       <div>
         <p class="k">How it earns</p>
-        <p>A fee on each agent refill, paid by the same script that enforces the limits: <strong>0.5%</strong>, with a <strong>1 ADA floor</strong> for ADA vaults, capped in code at 1%. Owner actions pay nothing. Proposed, not built: a hosted console at $49 a month per fleet.</p>
+        <p>A fee on each agent refill, paid by the same script that enforces the limits: the larger of <strong>0.5%</strong> and a <strong>1 ADA floor</strong> for ADA vaults; the rate is capped in code at 1%. Owner actions pay no protocol fee. Proposed, not built: a hosted console at $49 a month per fleet.</p>
       </div>
       <div>
         <p class="k">Why now</p>
@@ -168,9 +171,9 @@
         <p class="k">Built with</p>
         <div class="tools"><span>cardano-init</span><span>ContractsLibrary</span><span>Aiken</span><span>MeshJS</span><span>Yaci DevKit</span><span>MCP TypeScript SDK</span></div>
         <p class="k" style="margin-top: 3.4mm;">Check it</p>
-        <p><strong class="mono">github.com/MorganOnCode/agentic-defi</strong> · specification and threat model in <span class="mono">spec/agent-vault.md</span> · the 15-page pitch in <span class="mono">pitch/pitch.pdf</span></p>
+        <p><a href="https://github.com/MorganOnCode/agentic-defi"><strong class="mono">github.com/MorganOnCode/agentic-defi</strong></a> · specification and threat model in <a class="mono" href="https://github.com/MorganOnCode/agentic-defi/blob/main/spec/agent-vault.md">spec/agent-vault.md</a> · the 15-page pitch in <a class="mono" href="https://github.com/MorganOnCode/agentic-defi/blob/main/pitch/pitch.pdf">pitch/pitch.pdf</a></p>
       </div>
-      <svg role="img" aria-label="QR code for github.com/MorganOnCode/agentic-defi" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33"><path stroke="#15132b" d="M0 0.5h7m1 0h2m2 0h1m6 0h3m1 0h1m2 0h7m-33 1h1m5 0h1m3 0h4m2 0h1m1 0h1m1 0h3m3 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m2 0h1m3 0h1m1 0h4m4 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m1 0h1m2 0h3m1 0h2m2 0h1m3 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m5 0h2m2 0h1m2 0h1m1 0h1m2 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m1 0h2m1 0h1m4 0h3m1 0h1m3 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-20 1h1m4 0h1m2 0h1m1 0h1m-23 1h7m1 0h4m2 0h1m1 0h1m1 0h1m3 0h1m3 0h2m3 0h1m-32 1h1m7 0h1m2 0h4m1 0h4m2 0h1m2 0h2m1 0h2m-30 1h1m1 0h1m2 0h1m1 0h4m1 0h1m2 0h2m2 0h2m2 0h2m2 0h1m1 0h2m-30 1h1m1 0h1m4 0h2m1 0h2m1 0h1m1 0h2m1 0h3m1 0h2m2 0h3m1 0h1m-31 1h2m1 0h3m1 0h1m1 0h2m1 0h2m3 0h1m2 0h3m2 0h3m1 0h2m-32 1h1m1 0h3m1 0h1m3 0h4m2 0h4m2 0h1m2 0h1m2 0h1m1 0h2m-33 1h5m1 0h3m1 0h1m3 0h1m7 0h1m2 0h3m1 0h1m1 0h1m-31 1h1m6 0h5m3 0h2m1 0h3m3 0h2m2 0h2m-31 1h2m2 0h4m2 0h1m1 0h1m9 0h1m1 0h2m1 0h2m3 0h1m-33 1h4m3 0h1m1 0h1m4 0h3m3 0h2m1 0h1m2 0h2m1 0h2m1 0h1m-32 1h1m4 0h2m1 0h1m2 0h1m1 0h1m1 0h3m1 0h1m3 0h5m1 0h2m-31 1h4m9 0h2m3 0h4m2 0h7m-32 1h2m1 0h2m1 0h2m1 0h3m2 0h1m2 0h1m1 0h1m4 0h2m1 0h3m-30 1h1m1 0h1m1 0h2m4 0h1m2 0h1m1 0h2m2 0h3m1 0h1m2 0h1m2 0h1m2 0h1m-33 1h1m4 0h3m6 0h4m2 0h1m4 0h1m2 0h1m2 0h1m-32 1h1m1 0h1m1 0h1m5 0h1m2 0h1m1 0h1m1 0h2m1 0h4m1 0h2m1 0h3m-31 1h1m1 0h2m2 0h2m3 0h3m1 0h1m6 0h1m1 0h5m1 0h3m-25 1h1m2 0h1m1 0h2m1 0h1m2 0h1m3 0h2m3 0h1m1 0h1m1 0h1m-33 1h7m1 0h1m1 0h1m6 0h2m1 0h5m1 0h1m1 0h1m1 0h2m-32 1h1m5 0h1m1 0h1m1 0h3m1 0h5m1 0h5m3 0h5m-33 1h1m1 0h3m1 0h1m1 0h6m3 0h3m2 0h1m1 0h6m1 0h1m-32 1h1m1 0h3m1 0h1m1 0h4m2 0h1m1 0h2m1 0h2m2 0h3m2 0h1m1 0h1m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m2 0h1m2 0h4m4 0h1m3 0h2m1 0h1m-30 1h1m5 0h1m1 0h2m1 0h1m2 0h1m2 0h2m1 0h3m5 0h3m-31 1h7m2 0h3m1 0h2m1 0h2m4 0h4m1 0h1m3 0h1"/></svg>
+      <a href="https://github.com/MorganOnCode/agentic-defi"><svg role="img" aria-label="QR code for github.com/MorganOnCode/agentic-defi" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33"><path stroke="#15132b" d="M0 0.5h7m1 0h2m2 0h1m6 0h3m1 0h1m2 0h7m-33 1h1m5 0h1m3 0h4m2 0h1m1 0h1m1 0h3m3 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m2 0h1m3 0h1m1 0h4m4 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m1 0h1m2 0h3m1 0h2m2 0h1m3 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m5 0h2m2 0h1m2 0h1m1 0h1m2 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m1 0h2m1 0h1m4 0h3m1 0h1m3 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-20 1h1m4 0h1m2 0h1m1 0h1m-23 1h7m1 0h4m2 0h1m1 0h1m1 0h1m3 0h1m3 0h2m3 0h1m-32 1h1m7 0h1m2 0h4m1 0h4m2 0h1m2 0h2m1 0h2m-30 1h1m1 0h1m2 0h1m1 0h4m1 0h1m2 0h2m2 0h2m2 0h2m2 0h1m1 0h2m-30 1h1m1 0h1m4 0h2m1 0h2m1 0h1m1 0h2m1 0h3m1 0h2m2 0h3m1 0h1m-31 1h2m1 0h3m1 0h1m1 0h2m1 0h2m3 0h1m2 0h3m2 0h3m1 0h2m-32 1h1m1 0h3m1 0h1m3 0h4m2 0h4m2 0h1m2 0h1m2 0h1m1 0h2m-33 1h5m1 0h3m1 0h1m3 0h1m7 0h1m2 0h3m1 0h1m1 0h1m-31 1h1m6 0h5m3 0h2m1 0h3m3 0h2m2 0h2m-31 1h2m2 0h4m2 0h1m1 0h1m9 0h1m1 0h2m1 0h2m3 0h1m-33 1h4m3 0h1m1 0h1m4 0h3m3 0h2m1 0h1m2 0h2m1 0h2m1 0h1m-32 1h1m4 0h2m1 0h1m2 0h1m1 0h1m1 0h3m1 0h1m3 0h5m1 0h2m-31 1h4m9 0h2m3 0h4m2 0h7m-32 1h2m1 0h2m1 0h2m1 0h3m2 0h1m2 0h1m1 0h1m4 0h2m1 0h3m-30 1h1m1 0h1m1 0h2m4 0h1m2 0h1m1 0h2m2 0h3m1 0h1m2 0h1m2 0h1m2 0h1m-33 1h1m4 0h3m6 0h4m2 0h1m4 0h1m2 0h1m2 0h1m-32 1h1m1 0h1m1 0h1m5 0h1m2 0h1m1 0h1m1 0h2m1 0h4m1 0h2m1 0h3m-31 1h1m1 0h2m2 0h2m3 0h3m1 0h1m6 0h1m1 0h5m1 0h3m-25 1h1m2 0h1m1 0h2m1 0h1m2 0h1m3 0h2m3 0h1m1 0h1m1 0h1m-33 1h7m1 0h1m1 0h1m6 0h2m1 0h5m1 0h1m1 0h1m1 0h2m-32 1h1m5 0h1m1 0h1m1 0h3m1 0h5m1 0h5m3 0h5m-33 1h1m1 0h3m1 0h1m1 0h6m3 0h3m2 0h1m1 0h6m1 0h1m-32 1h1m1 0h3m1 0h1m1 0h4m2 0h1m1 0h2m1 0h2m2 0h3m2 0h1m1 0h1m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m2 0h1m2 0h4m4 0h1m3 0h2m1 0h1m-30 1h1m5 0h1m1 0h2m1 0h1m2 0h1m2 0h2m1 0h3m5 0h3m-31 1h7m2 0h3m1 0h2m1 0h2m4 0h4m1 0h1m3 0h1"/></svg></a>
     </div>
   </main>
 

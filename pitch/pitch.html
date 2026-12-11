@@ -238,7 +238,7 @@
     <rect x="10" y="130" width="210" height="96" rx="10" fill="#f6f5fc" stroke="#e3e1f0"/>
     <text x="115" y="166" font-size="17" font-weight="700" text-anchor="middle" fill="#15132b">Treasury owner</text>
     <text x="115" y="190" font-size="13" text-anchor="middle" fill="#3c3a57">funds, sets limits, co-signs,</text>
-    <text x="115" y="208" font-size="13" text-anchor="middle" fill="#3c3a57">freezes, closes: no fee</text>
+    <text x="115" y="208" font-size="13" text-anchor="middle" fill="#3c3a57">freezes, closes: no protocol fee</text>
     <line x1="220" y1="178" x2="300" y2="178" stroke="#6a6787" stroke-width="2" marker-end="url(#ar)"/>
     <rect x="304" y="30" width="460" height="300" rx="12" fill="#eeedff" stroke="#534cd1"/>
     <text x="534" y="62" font-size="17" font-weight="700" text-anchor="middle" fill="#15132b">Vault: ContractsLibrary smart wallet</text>
@@ -267,7 +267,7 @@
     <text x="1012" y="266" font-size="15" font-weight="700" text-anchor="middle" fill="#15132b">Protocol treasury</text>
     <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3c3a57">0.5% of each refill, at least a floor</text>
   </svg>
-  <p class="small" style="margin-top: 6px;">The fee lives in the same script as the limits. The owner can remove any rule from their own vault, so removing the fee also removes the limits. No server sits between the agents and the chain, and none holds a key.</p>
+  <p class="small" style="margin-top: 6px;">The fee lives in the same script as the limits. The owner can remove any rule from their own vault, so removing the fee also removes the limits. No server sits between the agents and the chain. The MCP server holds only the agent's own key, never the owner key.</p>
   <div class="foot"><span>Full specification and threat model: spec/agent-vault.md in the repository.</span><span>6 / 15</span></div>
 </section>
 
@@ -363,7 +363,7 @@
       <ul class="small">
         <li>Ceilings in code: a 1% rate and a 1 ADA floor; a token vault's floor is capped by its owner. A change waits out a 24-hour public delay.</li>
         <li>The protocol can never move or take a vault's funds, or stop the owner closing it.</li>
-        <li>Owner actions pay nothing.</li>
+        <li>Owner actions pay no protocol fee.</li>
       </ul>
     </div>
     <div class="panel">
