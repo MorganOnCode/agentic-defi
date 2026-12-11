@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
-import { createProvider, loadEnv, waitForTx } from "../node.js";
+import { createProvider, loadEnv, providerEnvFile, waitForTx } from "../node.js";
 
 // A demo seller: an HTTP API that answers 402 Payment Required with a price
 // and an address, and serves the resource once it sees a payment of that price
@@ -14,9 +14,9 @@ import { createProvider, loadEnv, waitForTx } from "../node.js";
 //   SELLER_PORT       default 4402
 //   SELLER_PRICE_ADA  default 1
 
-// Only the root connection files: the seller never signs, so it reads no
+// Only the root connection files and the CLI's provider file: the seller never signs, so it reads no
 // file holding a key; its address comes from the environment.
-const env = loadEnv(["../.env", "../.env.local"]);
+const env = loadEnv(["../.env", "../.env.local", providerEnvFile()]);
 const provider = createProvider(env.provider);
 const address = (process.env.SELLER_ADDRESS ?? "").trim();
 if (!address) throw new Error("SELLER_ADDRESS is not set");

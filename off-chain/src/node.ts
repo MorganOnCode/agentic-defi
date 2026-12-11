@@ -1,9 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { parse as parseDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
@@ -16,6 +14,7 @@ import {
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
 import { blockfrostAt, blockfrostUrlServes, demeterUrl } from "./providers.js";
+import { mergeEnvSources, providerEnvFile, readEnvFile } from "./provider-env.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
 // wallets, and the deployment record on disk. A frontend imports the package
@@ -51,24 +50,13 @@ export type NodeEnv = {
   provider: ProviderConfig;
 };
 
-/**
- * Provider keys kept outside every working copy (mode 600). It is read after
- * the project's own files, which win for any key they give a value.
- * DEVEX_PROVIDER_ENV moves it.
- */
-export function providerEnvFile(): string {
-  return process.env.DEVEX_PROVIDER_ENV || join(homedir(), ".config", "devex-hackathon", "provider.env");
-}
+export { providerEnvFile } from "./provider-env.js";
 
 export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".env", providerEnvFile()]): NodeEnv {
-  for (const path of envFiles) {
-    if (!existsSync(path)) continue;
-    // The first file that gives a key a value wins; an empty line left from
-    // an example file does not hide a value a later file holds.
-    for (const [k, v] of Object.entries(parseDotenv(readFileSync(path)))) {
-      if ((process.env[k] ?? "") === "" && v !== "") process.env[k] = v;
-      else if (process.env[k] === undefined) process.env[k] = v;
-    }
+  // The process environment comes first, then each file in order.
+  const merged = mergeEnvSources([{ ...process.env }, ...envFiles.map(readEnvFile)]);
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== "" || process.env[k] !== undefined) process.env[k] = v;
   }
   const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
   if (!(network in NETWORK_IDS)) {

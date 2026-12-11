@@ -5,6 +5,7 @@ import {
   deploymentName,
   loadDeployment,
   loadEnv,
+  providerEnvFile,
   queueWriter,
   resolveNetwork,
   waitForRefill,
@@ -21,15 +22,15 @@ import { unitOf, Vault } from "../vault.js";
 //   just -f off-chain/Justfile demo-agent <vault-name> [calls] [seller-url]
 //
 // It holds this agent's key and nothing more: it reads only the root
-// connection files (never .env.local, which holds the owner's and the
-// protocol's keys) and takes the one key from AGENT_MNEMONIC, which the
+// connection files and the provider file the CLI reads (never
+// off-chain/.env.local, which holds the owner's and the protocol's keys) and takes the one key from AGENT_MNEMONIC, which the
 // recipe fills from the agent key file in a separate short process. It pays
 // only SELLER_ADDRESS, whatever address a server on the seller URL names.
 
 const [name, callsArg = "3", sellerUrl = "http://localhost:4402/quote"] = process.argv.slice(2);
 if (!name) throw new Error("usage: demo-agent <vault-name> [calls] [seller-url]");
 
-const env = loadEnv(["../.env", "../.env.local"]);
+const env = loadEnv(["../.env", "../.env.local", providerEnvFile()]);
 const mnemonic = (process.env.AGENT_MNEMONIC ?? "").trim();
 delete process.env.AGENT_MNEMONIC;
 if (!mnemonic) throw new Error(`AGENT_MNEMONIC is not set: start the demo agent with just demo-agent ${name}`);

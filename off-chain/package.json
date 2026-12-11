@@ -14,6 +14,10 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./provider-env": {
+      "types": "./dist/provider-env.d.ts",
+      "import": "./dist/provider-env.js"
     }
   },
   "files": [

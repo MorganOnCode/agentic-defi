@@ -13,9 +13,26 @@ export function demeterUrl(network: "preview" | "preprod" | "mainnet", apiKey: s
  * base URL, so the header is set on its HTTP client here.
  */
 export function blockfrostAt(url: string, key: string): BlockfrostProvider {
-  const provider = new BlockfrostProvider(url);
-  const http = (provider as unknown as { _axiosInstance: { defaults: { headers: { common: Record<string, string> } } } })._axiosInstance;
+  // Mesh reads any text not starting with "http" or "/" as a blockfrost.io
+  // project id, and plain HTTP would carry the key in the clear.
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("BLOCKFROST_URL must be an absolute https:// address");
+  }
+  if (parsed.protocol !== "https:") throw new Error("BLOCKFROST_URL must be an absolute https:// address");
+  const provider = new BlockfrostProvider(parsed.href.replace(/\/$/, ""));
+  const http = (provider as unknown as {
+    _axiosInstance: { defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number } };
+  })._axiosInstance;
   http.defaults.headers.common["dmtr-api-key"] = key;
+  // A redirect would carry the key to wherever it points: Node's redirect
+  // follower and the browser both keep custom headers across hosts. The
+  // fetch adapter refuses every redirect, in Node and in the browser alike.
+  http.defaults.adapter = "fetch";
+  http.defaults.fetchOptions = { redirect: "error" };
+  http.defaults.maxRedirects = 0;
   return provider;
 }
 
