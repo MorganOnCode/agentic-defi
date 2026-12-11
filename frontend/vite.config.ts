@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 
+import { registrationRequest } from "./src/midnight";
+
 // The console is static except for two local files the operator's own machine
 // serves it: the deployment record (public chain data, committed) and the
 // refills waiting for a co-sign (written by the agent's CLI). Nothing here
@@ -71,32 +73,48 @@ function localFiles(): Plugin {
 const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
 
 // Midnight's preprod indexer (the console's "Midnight registration" row).
-// Its address and key stay in the dev server, which relays one GraphQL query
-// shape; with neither set, the relay answers 503 and the row says
-// "unavailable", never "not registered".
+// Its address and key stay in the dev server, which builds the one query
+// itself from a preprod reward address and nothing else, answers only this
+// machine, and bounds the wait and the reply. With no address set it answers
+// 503, and the row says "unavailable", never "not registered".
+const INDEXER_TIMEOUT_MS = 10_000;
+const INDEXER_REPLY_BYTES = 64 * 1024;
+
 function midnightIndexer(url: string, key: string): Plugin {
   return {
     name: "agent-console-midnight-indexer",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url !== "/midnight-indexer" || req.method !== "POST") return next();
+        const at = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (at.pathname !== "/midnight-indexer") return next();
         const reply = (status: number, body: string) => {
           res.statusCode = status;
           res.setHeader("content-type", "application/json");
           res.end(body);
         };
-        if (!url) return reply(503, JSON.stringify({ error: "no Midnight preprod indexer is set up (MIDNIGHT_INDEXER_URL in .env.local)" }));
-        const chunks: Buffer[] = [];
-        for await (const c of req) chunks.push(c as Buffer);
+        const fail = (status: number, error: string) => reply(status, JSON.stringify({ error }));
+        const remote = req.socket.remoteAddress ?? "";
+        if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remote)) return fail(403, "the indexer relay answers this machine only");
+        if (req.method !== "GET") return fail(405, "GET only");
+        let body: string;
+        try {
+          body = registrationRequest(at.searchParams.get("reward") ?? "");
+        } catch {
+          return fail(400, "the relay takes one preprod reward address");
+        }
+        if (!url) return fail(503, "no Midnight preprod indexer is set up (MIDNIGHT_INDEXER_URL in .env.local)");
         try {
           const upstream = await fetch(url, {
             method: "POST",
             headers: { "content-type": "application/json", ...(key ? { project_id: key } : {}) },
-            body: Buffer.concat(chunks),
+            body,
+            signal: AbortSignal.timeout(INDEXER_TIMEOUT_MS),
           });
-          reply(upstream.status, await upstream.text());
+          const text = await upstream.text();
+          if (text.length > INDEXER_REPLY_BYTES) return fail(502, "Midnight's indexer sent more than one status reply holds");
+          reply(upstream.status, text);
         } catch (err) {
-          reply(502, JSON.stringify({ error: `Midnight's indexer could not be reached: ${(err as Error).message}` }));
+          fail(502, `Midnight's indexer could not be reached: ${(err as Error).message}`);
         }
       });
     },

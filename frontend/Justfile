@@ -17,6 +17,7 @@ build: _offchain _install
 
 test: _offchain _install
     @npm run --silent typecheck
+    @npm test --silent
 
 # Serve the console (http://127.0.0.1:5173 by default; FRONTEND_PORT moves it).
 serve: _offchain _install

@@ -65,44 +65,65 @@ export type MidnightRegistration =
   | { state: "not-registered" }
   | { state: "unavailable"; reason: string };
 
+/** A preprod reward address: the only argument the dev server's indexer relay takes. */
+export const PREPROD_REWARD_ADDRESS = /^stake_test1[02-9ac-hj-np-z]{50,60}$/;
+
+/**
+ * The one indexer request the console makes, built by the dev server: the
+ * argument type is the one Midnight's v4 schema declares for
+ * `dustGenerationStatus` (midnight-indexer, indexer-api/graphql/schema-v4.graphql).
+ */
+export function registrationRequest(rewardAddress: string): string {
+  if (!PREPROD_REWARD_ADDRESS.test(rewardAddress)) throw new Error("not a preprod reward address");
+  return JSON.stringify({
+    query:
+      "query($a:[CardanoRewardAddress!]!){dustGenerationStatus(cardanoRewardAddresses:$a){cardanoRewardAddress dustAddress registered nightBalance generationRate currentCapacity}}",
+    variables: { a: [rewardAddress] },
+  });
+}
+
+const DIGITS = /^[0-9]+$/;
+
 /**
  * Ask Midnight's preprod indexer, through the console's dev server (which
- * holds any key; see vite.config.ts), whether it has registered `rewardAddress`
- * for DUST. Any failure is "unavailable", never "not registered".
+ * holds any key and builds the query; see vite.config.ts), whether it has
+ * registered `rewardAddress` for DUST. A failure, a timeout or a reply of
+ * any other shape is "unavailable", never "not registered".
  */
 export async function readMidnightRegistration(
   rewardAddress: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<MidnightRegistration> {
-  const query =
-    "query($a:[String!]!){dustGenerationStatus(cardanoRewardAddresses:$a){cardanoRewardAddress dustAddress registered nightBalance generationRate currentCapacity}}";
+  const unavailable = (reason: string): MidnightRegistration => ({ state: "unavailable", reason });
   let res: Response;
+  let body: unknown;
   try {
-    res = await fetchFn("/midnight-indexer", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query, variables: { a: [rewardAddress] } }),
-    });
+    res = await fetchFn(`/midnight-indexer?reward=${encodeURIComponent(rewardAddress)}`, { signal: AbortSignal.timeout(15_000) });
+    body = await res.json();
   } catch (err) {
-    return { state: "unavailable", reason: (err as Error).message };
+    return unavailable((err as Error).message);
   }
-  const body = (await res.json().catch(() => null)) as {
-    error?: string;
-    errors?: { message: string }[];
-    data?: { dustGenerationStatus?: { cardanoRewardAddress: string; dustAddress: string | null; registered: boolean; nightBalance: string; generationRate: string; currentCapacity: string }[] };
-  } | null;
-  if (!res.ok || !body || body.errors?.length || !body.data?.dustGenerationStatus) {
-    const why = body?.error ?? body?.errors?.[0]?.message ?? `the indexer answered ${res.status}`;
-    return { state: "unavailable", reason: why };
+  const b = body as { error?: unknown; errors?: { message?: unknown }[]; data?: { dustGenerationStatus?: unknown } } | null;
+  if (!res.ok || !b || (Array.isArray(b.errors) && b.errors.length > 0)) {
+    const why = typeof b?.error === "string" ? b.error : typeof b?.errors?.[0]?.message === "string" ? (b.errors[0]!.message as string) : `the indexer answered ${res.status}`;
+    return unavailable(why);
   }
-  const row = body.data.dustGenerationStatus.find((r) => r.cardanoRewardAddress === rewardAddress);
-  if (!row) return { state: "unavailable", reason: "the indexer returned no row for this address" };
+  const rows = b.data?.dustGenerationStatus;
+  if (!Array.isArray(rows)) return unavailable("the indexer's reply has no status list");
+  const row = rows.find((r) => (r as { cardanoRewardAddress?: unknown })?.cardanoRewardAddress === rewardAddress) as Record<string, unknown> | undefined;
+  if (!row) return unavailable("the indexer returned no row for this address");
+  if (typeof row.registered !== "boolean") return unavailable("the indexer's row has no registered flag");
   if (!row.registered) return { state: "not-registered" };
+  const { dustAddress, nightBalance, generationRate, currentCapacity } = row;
+  if (!(dustAddress === null || typeof dustAddress === "string")) return unavailable("the indexer's DUST address is malformed");
+  for (const v of [nightBalance, generationRate, currentCapacity]) {
+    if (typeof v !== "string" || !DIGITS.test(v)) return unavailable("the indexer's amounts are malformed");
+  }
   return {
     state: "registered",
-    dustAddress: row.dustAddress,
-    generationRate: BigInt(row.generationRate),
-    currentCapacity: BigInt(row.currentCapacity),
-    nightBalance: BigInt(row.nightBalance),
+    dustAddress: dustAddress as string | null,
+    generationRate: BigInt(generationRate as string),
+    currentCapacity: BigInt(currentCapacity as string),
+    nightBalance: BigInt(nightBalance as string),
   };
 }
