@@ -1,0 +1,109 @@
+# Talk track: 20-minute pitch call
+
+Spoken notes for the recorded call, one block per page of `pitch.pdf`. Times add
+up to about 17 and a half minutes, leaving the rest for questions. All dollar figures use
+ADA = $0.13.
+
+## 1. Cover (0:30)
+
+devex-hackathon gives each AI agent that a treasury runs its own budget account on
+the ContractsLibrary smart wallet. The line to remember: give the agent a
+budget, not the treasury.
+
+## 2. The problem (1:00)
+
+A treasury that wants an agent to pay for data or compute has three options
+today. Native multisig is safe, but a human signs every payment, so the agent
+cannot run. A hot wallet lets it run, but whoever takes the key takes the
+balance. A service can apply limits off-chain, but then that service holds a
+key. What is missing is the layer in between.
+
+## 3. The gap, in the audit's words (1:30)
+
+Read the two quotes. Section 2.15, page 20: the missing layer is a smart
+account that "supports modules and spending policies, and is integrated across
+applications as a signer". Section 2.20, page 21: "an agentic wallet with
+policy-bounded keys ... were not identified". Point to the two things the audit
+says are not currently possible for treasuries: operating under policy control
+at no account-level cost, and handing an auditor a disbursement trail by
+default. Say that the audit calls the agentic area early on every chain, which
+is why we quote it rather than claim to be first.
+
+## 4. Where it sits (1:00)
+
+We pitch under C2, multisig, smart accounts and treasury tooling: Tier 2,
+scored 43.8, against an Ethereum reference of 93.8. Not C1 Wallets. The buyer
+is an organisation moving funds under policy control, which is how the audit
+defines C2.
+
+## 5. Lead buyer (1:30)
+
+DAO and team treasuries. The treasury keeps the owner key and gives each agent
+a vault with a budget per period, a co-sign threshold, an expiry and an
+allow-list. In return: one switch to stop every agent, the right to close any
+vault, a trail of every payment, a vesting drip, and an MCP server so an AI
+model can use the vault without ever seeing more than the agent's key. Agent
+operators come later.
+
+## 6. How it works (1:30)
+
+One vault per agent: an unmodified library smart wallet. Every agent spend runs
+our `agent_rule` plus three library rules. Refills go to a small hot float that
+pays sellers; each refill also pays the protocol fee. The fee sits in the same
+script as the limits, so an owner who strips the fee also strips the limits.
+
+## 7. The promise, in dollars (1:30)
+
+Walk the example: a $10 float, $50 a day, a 7-day key. A thief with the agent's
+key takes at most $360, or $410 if the key was issued mid-day. It ends on its
+own when the key expires, or within about a minute and a half of a freeze on
+preprod. Say plainly what is not covered: the float itself and the owner key.
+
+## 8. Live on preprod (2:00)
+
+This is the demo segment. Show the README's preprod table, or play the demo
+recording if one is ready. Point to the refill that paid the treasury, the
+three seller purchases, the co-signed refill, the freeze, the close, the MCP
+refill and the drip move. The run earned 4.55 ADA, 59 cents, in fees.
+
+## 9. What it costs a treasury (1:00)
+
+No protocol fee to open. A vault locks 75.48 ADA, $9.81, all refundable. A
+refill costs 8 to 10 cents in network fees. Owner actions pay no protocol fee.
+
+## 10. How it earns (1:30)
+
+Line one is built: the larger of 0.5% and a 1 ADA floor on each refill, capped
+in code at 1% and 1 ADA, with a 24-hour public delay on any change. Line two is
+proposed: a $49 a month hosted console per fleet. Explain why not a cut of
+payments: all x402 payments ever are about $42 million.
+
+## 11. Unit economics (1:00)
+
+Five agents refilling $50 a day is $37.50 a month in fees, plus the console
+plan, $86.50. Against an estimated $200 a month to run, three such treasuries
+break even, or six on fees alone.
+
+## 12. Alternatives and what we do not claim (1:00)
+
+Run the table, then the four things we do not claim: every payment checked,
+an audit, protection from a stolen owner key or quantum attackers, being first.
+
+## 13. Mainnet plan and the ask (1:30)
+
+Pilots on preprod in January, a review of our two scripts in February, a capped
+mainnet launch in March, the cap lifted once the library's audit and proofs
+land. From Always True: a review of how we use the library, help deploying
+shared reference scripts, and introductions to pilot treasuries. The Cardano
+Foundation's $5,000, paid on mainnet delivery, goes toward the review and the
+deployment.
+
+## 14. Later markets (0:45)
+
+Agent operators next, protocol admin keys (22% still use one key), MCP access
+already built, payroll through the drip already built, the Midnight link being
+explored, post-quantum admin as an idea only.
+
+## 15. Team and sources (0:15)
+
+One developer, built in the three hacking days. Sources on the page.
