@@ -118,7 +118,7 @@ deployment.
 Agent operators next; protocol admin keys, where the audit finds single-key
 administration at 22% of its substantive respondents; MCP access already built;
 payroll and grants as a possible use of the drip, which is built while payroll
-is not; the Midnight link being explored; post-quantum admin as an idea only.
+is not; Midnight as a possible later direction; post-quantum admin as an idea only.
 
 ## 15. Team and sources (0:15)
 
