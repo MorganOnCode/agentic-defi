@@ -113,15 +113,20 @@ vertical short on any short-video service.
 | 0:51 to 0:57 | "Test network. Not audited. Working name: devex-hackathon." | "Testnet only. Not audited." | Face to camera again, deadpan. This line is what lets every claim above stand. |
 | 0:57 to 1:00 | "A budget, not the treasury. Repo below." | "A budget, not the treasury" and the repository link (end card) | End card holds for the last second; the link is also in the description and pinned comment. |
 
-Hook alternatives to A/B test, each true as stated:
+Hook alternatives to A/B test, each true as stated. Each has a short opening
+that fits Cut A's 0:00 to 0:03 slot (8 words or fewer) and a follow-up that
+takes the next beat's time, from 0:03, so the caveats stay in. Move the
+problem beat down by the follow-up's length, and cut the problem beat's second
+sentence if Cut A would run past 60 seconds.
 
-- "Ask an AI agent for a hundred ADA. Now watch the blockchain say no."
-- "Your AI agent's key has no limit. This one's vault does."
-- "A stolen agent key takes at most its float plus thirty ADA a day, until
-  the key expires or the owner freezes the fleet. Here's how."
+| Opening, 0:00 to 0:03 | Follow-up, from 0:03 (about 3 to 10 seconds) |
+|-----------------------|-----------------------------------------------|
+| "Ask an AI agent for a hundred ADA." | "Now watch the vault's rules say no." |
+| "An AI agent's key has no limit." | "This one's vault does." |
+| "Stolen agent key? Here's the worst case." | "At most its float plus thirty ADA a day, until the key expires or the owner freezes the fleet." |
 
-Do not shorten the last one to "at most thirty ADA a day": the float comes on
-top of the budget.
+Do not shorten the last follow-up to "at most thirty ADA a day": the float
+comes on top of the budget.
 
 ## Cut B: 2 minutes 35, horizontal
 
