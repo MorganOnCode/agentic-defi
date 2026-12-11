@@ -115,6 +115,12 @@ Transactions from the run, in order:
 After the run the console showed 4.55 ADA of protocol fees earned: four
 refills at 1.14 ADA each.
 
+To present this deployment, follow the
+[demo walkthrough](docs/demo-walkthrough.md): it reads the live vaults with no
+keys, follows these transactions in order, and lists the live commands by the
+keys they need. The [video script](docs/video-script.md) has an optional
+three-minute video and a plan for a 20-minute pitch call.
+
 ## Measured costs
 
 Measured on a local Yaci DevKit devnet by the integration test, which prints
