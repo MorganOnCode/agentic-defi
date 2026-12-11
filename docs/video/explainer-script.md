@@ -115,9 +115,10 @@ vertical short on any short-video service.
 
 Hook alternatives to A/B test, each true as stated. Each has a short opening
 that fits Cut A's 0:00 to 0:03 slot (8 words or fewer) and a follow-up that
-takes the next beat's time, from 0:03, so the caveats stay in. Move the
-problem beat down by the follow-up's length, and cut the problem beat's second
-sentence if Cut A would run past 60 seconds.
+replaces the narration of the problem beat (0:03 to 0:12), so the cut stays
+at 60 seconds and the caveats stay in. Keep that beat's on-screen text and its
+two quick cuts under the follow-up. The longest follow-up is 20 words, which
+fits the 9 seconds at about 2.2 words a second.
 
 | Opening, 0:00 to 0:03 | Follow-up, from 0:03 (about 3 to 10 seconds) |
 |-----------------------|-----------------------------------------------|
