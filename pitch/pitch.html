@@ -183,7 +183,7 @@
       <ul>
         <li><strong>One switch that stops every agent</strong> of the fleet drawing on its vault; what is already in a float can still be spent</li>
         <li>The owner can <strong>always close a vault</strong> and take back what is in it</li>
-        <li>A <strong>disbursement trail</strong> of every payment out of each vault, as CSV and JSON: a refill names the float, not what the agent then buys; signers are named where the chain provider serves them, otherwise marked unknown</li>
+        <li>A <strong>disbursement trail</strong> of agent spending from each vault, as CSV and JSON, marked incomplete if the history cannot be verified: a refill names the float, not what the agent then buys; signers are named where the chain provider serves them, otherwise marked unknown</li>
         <li>A <strong>vesting drip</strong>: lock funds once and let each vault receive them on a schedule</li>
         <li>An <strong>MCP server</strong> that gives an AI agent its vault as four tools, holding only the agent's key</li>
       </ul>
@@ -259,7 +259,7 @@
       </div>
       <div class="panel ok" style="margin-bottom: 12px;">
         <h3>Ends sooner with one switch</h3>
-        <p class="small" style="margin:0;">Freezing the fleet stops every vault withdrawal: the next vault spend was refused 88 seconds after the command on preprod, and 23 seconds on a local devnet. It does not reach the float.</p>
+        <p class="small" style="margin:0;">Freezing the fleet stops every agent withdrawal; the owner can still close a frozen vault. The next agent spend was refused 88 seconds after the command on preprod, and 23 seconds on a local devnet. It does not reach the float.</p>
       </div>
       <div class="panel">
         <h3>Not covered</h3>

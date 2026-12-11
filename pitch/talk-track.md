@@ -41,8 +41,9 @@ defines C2.
 DAO and team treasuries. The treasury keeps the owner key and gives each agent
 a vault with a budget per period, a co-sign threshold on vault spends, an
 expiry and an allow-list. In return: one switch that stops every agent drawing
-on its vault, the right to close any vault, a trail of every payment out of
-each vault (a refill names the float, not what the agent buys with it), a
+on its vault, the right to close any vault, a trail of agent spending from
+each vault, marked incomplete if the history cannot be verified (a refill
+names the float, not what the agent buys with it), a
 vesting drip, and an MCP server so an AI model can use the vault without ever
 seeing more than the agent's key. Agent operators come later.
 
@@ -56,9 +57,10 @@ script as the limits, so an owner who strips the fee also strips the limits.
 ## 7. The promise, in dollars (1:30)
 
 Walk the example: a $10 float, $50 a day, a 7-day key. A thief with the agent's
-key takes at most $360, or $410 if the key was issued mid-day. Vault
+key takes at most $360, or $410 if the key was issued mid-day. Agent
 withdrawals end on their own when the key expires, or within about a minute
-and a half of a freeze on preprod. Say plainly what is not covered: what is
+and a half of a freeze on preprod; the owner can still close a frozen vault
+and recover its funds. Say plainly what is not covered: what is
 already in the float, which a freeze does not reach, and the owner key.
 
 ## 8. Live on preprod (2:00)
