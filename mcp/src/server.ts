@@ -1,4 +1,4 @@
-import { type AgentClient, chainTime, type PayResult, type QueueRow, type RefillResult } from "agentic-defi-off-chain";
+import { type AgentClient, chainTime, failureText, type PayResult, type QueueRow, type RefillResult } from "agentic-defi-off-chain";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -18,7 +18,7 @@ async function guarded(run: () => Promise<unknown>) {
   try {
     return text(await run());
   } catch (e) {
-    return { ...text({ error: e instanceof Error ? e.message : String(e) }), isError: true };
+    return { ...text({ error: failureText(e) }), isError: true };
   }
 }
 

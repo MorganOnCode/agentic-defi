@@ -152,19 +152,23 @@ its `dmtr-api-key` header), or `BLOCKFROST_PROJECT_ID` alone, or leave them
 empty to use Koios's public API. The same keys can live outside the working
 copy in `~/.config/devex-hackathon/provider.env`, which the console, the CLI
 and the MCP server read after the project's own files. A Demeter key allows 5
-requests a second. Each process sends a Demeter or `BLOCKFROST_URL` endpoint
-at most `BLOCKFROST_MAX_RPS` requests a second (above 0 and at most 5; default
-4), spaced evenly, and each console page 4. Processes and pages do not share a
-schedule, so running a console page and a command on one key at once can go
-over the key's limit; lower `BLOCKFROST_MAX_RPS` when several share a key,
-as a hosted demo with a page, an agent and a seller on one key does (1 a
-second each or less). A `BLOCKFROST_PROJECT_ID` for blockfrost.io is neither
-paced nor retried. On a Demeter or `BLOCKFROST_URL` endpoint, a 429 holds the process's
-requests until its Retry-After, or 1, 2, 4 … seconds without one; reads are
-then sent again, up to six times. A Retry-After over a minute fails the read
-at once. A transaction submit is never sent
-again: its hash is looked up once, and if the chain does not show it the
-submit is reported as unknown, naming that hash to check. The key is handed only to the console the local dev
+requests a second. Each Node process (the CLI, the MCP server, the demo agent
+and seller) sends a Demeter or `BLOCKFROST_URL` endpoint at most
+`BLOCKFROST_MAX_RPS` requests a second (above 0 and at most 5; default 4),
+spaced evenly. Each console page sends 4 a second, fixed: `BLOCKFROST_MAX_RPS`
+does not reach the page. Processes and pages do not share a schedule, so two
+pages, or a page and a command, on one key at once can go over the key's
+limit: lowering `BLOCKFROST_MAX_RPS` lowers only the Node processes' share,
+so keep one console page open per key. A hosted demo that runs a page, an
+agent and a seller on one key needs its own lower rates for each, page
+included, set in its own build. A `BLOCKFROST_PROJECT_ID` for blockfrost.io is
+neither paced nor retried. On a Demeter or `BLOCKFROST_URL` endpoint, a 429
+holds the process's requests until its Retry-After, or 1, 2, 4 … seconds
+without one; reads are then sent again, up to six times, and a Retry-After
+over a minute fails the read at once. A transaction submit is never sent
+again: its hash is looked up with one request, and unless the chain shows that
+very transaction the submit is reported as unknown, naming the hash to check
+before sending again. The key is handed only to the console the local dev
 server serves, which also relays Koios (its public API sends no CORS header,
 so a page cannot read it directly); a production build embeds no key and has
 no such relay.

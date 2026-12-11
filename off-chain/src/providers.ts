@@ -134,10 +134,12 @@ function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): 
       if (err.response?.status !== 429 || !config) throw err;
       const tries = config._retries ?? 0;
       const asked = retryAfterMs(err.response.headers?.["retry-after"], Date.now());
-      if (asked !== null && asked > LONGEST_RETRY_AFTER_MS) throw err;
-      schedule.holdUntil = Math.max(schedule.holdUntil, Date.now() + (asked ?? 1000 * 2 ** tries));
+      const spentQuota = asked !== null && asked > LONGEST_RETRY_AFTER_MS;
+      if (!spentQuota) schedule.holdUntil = Math.max(schedule.holdUntil, Date.now() + (asked ?? 1000 * 2 ** tries));
+      // A refused submit is reconciled whatever the Retry-After said: its hash
+      // is the only way to tell whether the transaction went through.
       if ((config.method ?? "get").toLowerCase() === "post" && String(config.url).endsWith("tx/submit")) return reconcileSubmit(http, config);
-      if ((config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
+      if (spentQuota || (config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
       config._retries = tries + 1;
       return http.request(config);
     },
@@ -159,8 +161,10 @@ async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<un
   }
   if (txHash) {
     try {
-      await http.request({ method: "get", url: `txs/${txHash}` });
-      return { status: 200, data: txHash, headers: {}, config };
+      // One request: marked as already retried, so its own 429 is not sent
+      // again. Found only when the record names this very transaction.
+      const found = (await http.request({ method: "get", url: `txs/${txHash}`, _retries: RETRIES_ON_429 })) as { data?: { hash?: unknown } };
+      if (found?.data?.hash === txHash) return { status: 200, data: txHash, headers: {}, config };
     } catch {
       // not found (or not readable): unknown, below
     }
@@ -171,6 +175,33 @@ async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<un
     txHash,
     message: `the provider answered 429 to a transaction submit and the transaction ${txHash || "(hash unreadable)"} is not on chain yet: its outcome is unknown, so check that hash before sending it again`,
   };
+}
+
+/**
+ * The hash of a submit whose outcome is unknown (see reconcileSubmit), found
+ * in the error or the errors it wraps: Mesh's provider throws it as JSON text,
+ * and BuiltTx.submit wraps that in a TxPlanError and keeps it as `cause`.
+ * Null otherwise.
+ */
+export function unknownSubmitHash(err: unknown): string | null {
+  for (let e: unknown = err, depth = 0; e != null && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const m = /"outcome":"unknown","txHash":"([0-9a-f]{64})"/.exec(typeof e === "string" ? e : (JSON.stringify(e) ?? ""));
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * An error as a person reads it. A submit whose outcome is unknown names its
+ * hash, which Mesh's submit wrapper leaves out of its own message; Mesh's
+ * providers throw plain text, which has no `message`.
+ */
+export function failureText(err: unknown): string {
+  const text = err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+  const hash = unknownSubmitHash(err);
+  return hash
+    ? `outcome unknown: transaction ${hash} may have been submitted (the provider answered 429 and the chain does not show it yet); check that hash before sending it again. ${text}`
+    : text;
 }
 
 /**

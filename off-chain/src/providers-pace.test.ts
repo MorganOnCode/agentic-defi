@@ -3,8 +3,10 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { TxPlanError } from "@meshsdk/transaction";
+
 import { createProvider } from "./node.js";
-import { blockfrostAt, demeterUrl, pacedBlockfrost, requestRate } from "./providers.js";
+import { blockfrostAt, demeterUrl, failureText, pacedBlockfrost, requestRate, unknownSubmitHash } from "./providers.js";
 
 // A Demeter key allows 5 requests a second, shared by the console, the agent,
 // the seller, owner commands and other work on the same key: each process
@@ -117,16 +119,18 @@ describe("requests to a shared Blockfrost key", () => {
     expect(posts).toBe(1);
   }, 15_000);
 
-  it("waits out a 429 on Demeter by key, as through a URL", async () => {
-    let seen = 0;
+  it("waits out a numeric Retry-After on Demeter by key, as through a URL", async () => {
+    const arrivals: number[] = [];
     const origin = await serve((_req, res) => {
-      seen += 1;
-      if (seen === 1) return res.writeHead(429, { "retry-after": "1", "content-type": "application/json" }).end(overLimit);
+      arrivals.push(Date.now());
+      if (arrivals.length === 1) return res.writeHead(429, { "retry-after": "2", "content-type": "application/json" }).end(overLimit);
       res.end(JSON.stringify(latest));
     });
-    const demeter = pointedAt(pacedBlockfrost(demeterUrl("preprod", KEY), 1), origin);
+    // At 5 a second the pacer's gap is 220 ms, so only the Retry-After can explain a 2 s wait.
+    const demeter = pointedAt(pacedBlockfrost(demeterUrl("preprod", KEY), 5), origin);
     await expect(demeter.get("blocks/latest")).resolves.toEqual(latest);
-    expect(seen).toBe(2);
+    expect(arrivals).toHaveLength(2);
+    expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(2000);
   }, 15_000);
 
   it("without a Retry-After, waits longer before each try", async () => {
@@ -136,10 +140,11 @@ describe("requests to a shared Blockfrost key", () => {
       if (arrivals.length <= 2) return res.writeHead(429, { "content-type": "application/json" }).end(overLimit);
       res.end(JSON.stringify(latest));
     });
-    const provider = providerAt("https://growing-wait.example-port.dmtr.host", origin, 1);
+    // At 5 a second the pacer's 220 ms gap is shorter than either wait.
+    const provider = providerAt("https://growing-wait.example-port.dmtr.host", origin, 5);
     await expect(provider.get("blocks/latest")).resolves.toEqual(latest);
     expect(arrivals).toHaveLength(3);
-    // About 1 s after the first 429 (the pacer's 1.1 s gap), then 2 s after the second.
+    // 1 s after the first 429, then 2 s after the second.
     expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(1000);
     expect(arrivals[1] - arrivals[0]).toBeLessThan(2000);
     expect(arrivals[2] - arrivals[1]).toBeGreaterThanOrEqual(2000);
@@ -182,6 +187,58 @@ describe("requests to a shared Blockfrost key", () => {
     await expect(provider.get("txs/00/cbor")).rejects.toThrow(/404/);
     expect(seen).toBe(1);
   });
+
+  it("keeps a submit unknown when the lookup answers with another transaction", async () => {
+    const origin = await serve((req, res) => {
+      if (req.method === "POST") return res.writeHead(429, { "retry-after": "1" }).end(overLimit);
+      res.end(JSON.stringify({ hash: "f".repeat(64), block_height: 3980001 }));
+    });
+    const provider = providerAt("https://submit-other.example-port.dmtr.host", origin, 5);
+    const failure = await provider.submitTx(TX).then(() => "resolved", (e: unknown) => e);
+    expect(unknownSubmitHash(failure)).toBe(TX_HASH);
+  }, 15_000);
+
+  it("looks a refused submit up with one request, even when the lookup is refused too", async () => {
+    const seen: string[] = [];
+    const origin = await serve((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      res.writeHead(429, { "retry-after": "1" }).end(overLimit);
+    });
+    const provider = providerAt("https://submit-lookup-refused.example-port.dmtr.host", origin, 5);
+    const failure = await provider.submitTx(TX).then(() => "resolved", (e: unknown) => e);
+    expect(unknownSubmitHash(failure)).toBe(TX_HASH);
+    expect(seen).toEqual(["POST /tx/submit", `GET /txs/${TX_HASH}`]);
+  }, 15_000);
+
+  it("looks a refused submit up even when its Retry-After is over a minute", async () => {
+    const seen: string[] = [];
+    const origin = await serve((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      if (req.method === "POST") return res.writeHead(429, { "retry-after": "3600" }).end(overLimit);
+      res.end(JSON.stringify({ hash: TX_HASH, block_height: 3980001 }));
+    });
+    const provider = providerAt("https://submit-long-wait.example-port.dmtr.host", origin, 5);
+    const started = Date.now();
+    await expect(provider.submitTx(TX)).resolves.toBe(TX_HASH);
+    expect(seen).toEqual(["POST /tx/submit", `GET /txs/${TX_HASH}`]);
+    expect(Date.now() - started).toBeLessThan(2000);
+  }, 15_000);
+
+  it("names an unknown submit's hash in the text every caller shows, through Mesh's wrapper or as Mesh's plain text", async () => {
+    const origin = await serve((req, res) => {
+      if (req.method === "POST") return res.writeHead(429, { "retry-after": "1" }).end(overLimit);
+      res.writeHead(404).end('{"status_code":404,"error":"Not Found"}');
+    });
+    const provider = providerAt("https://submit-wrapped.example-port.dmtr.host", origin, 5);
+    // As provider.submitTx throws it to the console's co-sign: Mesh's plain text.
+    const raw = await provider.submitTx(TX).then(() => "resolved", (e: unknown) => e);
+    expect(typeof raw).toBe("string");
+    // As BuiltTx.submit throws it to the CLI, the agent, the MCP server and the console: the provider's error kept as cause.
+    const wrapped = new TxPlanError("SUBMIT_FAILED", "the outcome of the delivery is unknown", { cause: raw });
+    expect(wrapped.message).not.toContain(TX_HASH);
+    for (const err of [raw, wrapped]) expect(failureText(err)).toContain(`outcome unknown: transaction ${TX_HASH}`);
+    expect(failureText(new Error("Refusing to co-sign: expired"))).toBe("Refusing to co-sign: expired");
+  }, 15_000);
 
   it("refuses a rate that is not above 0 and at most a Demeter key's 5 a second", () => {
     for (const bad of ["-1", "0", "Infinity", "5.5", "fast"]) expect(() => requestRate(bad, 4)).toThrow("BLOCKFROST_MAX_RPS");

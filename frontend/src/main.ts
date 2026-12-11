@@ -14,6 +14,7 @@ import {
   pacedBlockfrost,
   demeterUrl,
   type DeploymentRecord,
+  failureText,
   feeCarrierLovelace,
   feesByAsset,
   Fleet,
@@ -252,7 +253,7 @@ function dripSection(vault: Vault, now: number, vesting: Promise<UTxO[]>): HTMLE
           await built.submit();
           say(`Submitted a move of ${exactAda(amount)} into ${vault.deployment.name}: transaction ${built.txHash}. The vault holds it once the transaction is in a block; refresh then.`);
         } catch (err) {
-          say(`Failed: ${(err as Error).message}`);
+          say(`Failed: ${failureText(err)}`);
           button.removeAttribute("disabled");
         }
       });
@@ -343,7 +344,7 @@ async function fleetPanel(d: DeploymentRecord): Promise<HTMLElement> {
       await apply.submit();
       say(`${f.frozen ? "Unfrozen" : "Frozen"}: ${short(apply.txHash)}. Refresh once it is in a block.`);
     } catch (err) {
-      say(`Failed: ${(err as Error).message}`);
+      say(`Failed: ${failureText(err)}`);
     } finally {
       button.removeAttribute("disabled");
     }
@@ -406,7 +407,7 @@ function pendingRow(d: DeploymentRecord, file: string, p: PendingCosign, now: nu
       await fetch(`/api/pending/${file}`, { method: "DELETE" });
       say(`Submitted ${short(hash)}.`);
     } catch (err) {
-      say(`Failed: ${(err as Error).message}`);
+      say(`Failed: ${failureText(err)}`);
     }
   });
   return h(

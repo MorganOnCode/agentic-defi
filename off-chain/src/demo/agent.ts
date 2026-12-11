@@ -12,6 +12,7 @@ import {
   waitForTx,
   walletFromMnemonic,
 } from "../node.js";
+import { failureText } from "../providers.js";
 import { unitOf, Vault } from "../vault.js";
 
 // A demo agent: a team treasury's research agent buying data from the demo
@@ -71,7 +72,10 @@ for (let i = 1; i <= Number(callsArg); i++) {
   }
   const s = await client.status();
   console.log(`call ${i}: price ${show(BigInt(price))}; float ${show(s.float)}, budget left ${show(s.budgetLeft)}`);
-  const payment = await client.pay(payTo, BigInt(price), (h) => waitForRefill(provider, h, client.vault));
+  const payment = await client.pay(payTo, BigInt(price), (h) => waitForRefill(provider, h, client.vault)).catch((err: unknown) => {
+    // Mesh's submit wrapper drops an unknown submit's hash from its message.
+    throw new Error(failureText(err), { cause: err });
+  });
   if (payment.status === "needs-cosign") {
     console.log(`  the refill needs the owner's co-sign: queued ${payment.pending.id}; stopping`);
     break;
