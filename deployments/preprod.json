@@ -201,6 +201,26 @@
       "label": "drip of 3 ADA into agent-1 until 2026-12-14T03:08:37.000Z",
       "txHash": "21d9fef5782ac9d464cef10b8113384ff5adb4ab2b89f102d5ddeca760b6dbe6",
       "at": "2026-12-11T03:09:05.906Z"
+    },
+    {
+      "label": "fleet frozen (propose)",
+      "txHash": "2a24ba2598ea5fb536132f40c107442f9b2e65e1e21c38d3fa49d59a957b3dcc",
+      "at": "2026-12-11T06:25:27.876Z"
+    },
+    {
+      "label": "fleet frozen (apply)",
+      "txHash": "3cdb191e6426729a09bb2a209b5989afee44a6fe3f2f8c446b78b34deb28a091",
+      "at": "2026-12-11T06:26:45.462Z"
+    },
+    {
+      "label": "fleet unfrozen (propose)",
+      "txHash": "44d70741ad4c910004b4cadedbfa767e2d6db5c096fa5a7f4b2ef3f0cf0adb70",
+      "at": "2026-12-11T06:36:55.900Z"
+    },
+    {
+      "label": "fleet unfrozen (apply)",
+      "txHash": "fa2f34291fda7f25713b37591f7af3c9fbee0c5fa090de3726b41f30288bd055",
+      "at": "2026-12-11T06:38:24.516Z"
     }
   ],
   "fleet": {
