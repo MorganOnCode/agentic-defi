@@ -230,23 +230,39 @@ it refuses mainnet, whose mapping validator is another script.
 
 ```bash
 just dust-init agent-1                      # register agent-1's link, once
-just dust-night agent-1 <quantity>          # the owner sends test cNIGHT to the link's address
-just dust-link agent-1 <dust address hex>   # link it to the agent's DUST address
-just dust-move agent-1 <dust address hex>   # move the link to another DUST address
-just dust-remove agent-1                    # remove the link (allowed while frozen)
-just dust-take agent-1                      # the owner takes NIGHT back, up to 10 outputs per run
-just dust-status agent-1                    # what the link holds and names
+just dust-night agent-1 <stars>             # the owner sends test cNIGHT (1 NIGHT = 1,000,000 Stars)
+just dust-link agent-1 <DUST address>       # link it to the agent's DUST address
+just dust-move agent-1 <DUST address>       # move the link to another DUST address
+just dust-rotate agent-1                    # point NIGHT outputs still generating for an old address at the link
+just dust-remove agent-1 [txHash#index]     # remove the link (allowed while frozen)
+just dust-take agent-1                      # the owner takes NIGHT back
+just dust-status agent-1                    # NIGHT held, the address named, outputs pending a rotation
 ```
 
-The console shows each vault's link: the DUST address it names and the NIGHT
-its address holds.
+A DUST address is the agent's `mn_dust_preprod1…` address or its 33 bytes in
+hex; the client refuses one Midnight's node would skip. Midnight's node records
+the DUST address per NIGHT output, from the link in force when the output was
+made, so a link or a move also re-creates the NIGHT outputs at the same
+address. Each of these commands spends at most 10 NIGHT outputs per
+transaction by default, and takes a smaller batch as its last argument when a
+transaction would be too large; `dust-rotate` finishes what a partial move or
+link left pending.
+
+The console shows each vault's link: the DUST address it names, the NIGHT its
+address holds and any outputs still pending a rotation. With a Midnight wallet
+installed, the operator can connect it to see the DUST balance of the wallet
+the link names.
 
 Only the owner links, moves or removes the link, or moves the NIGHT. A new
 link or a move needs the fleet running and the vault on chain; removing the
 link is allowed while frozen and never moves NIGHT, so the owner can always
-remove it in one small transaction. A freeze does not stop DUST already being
-generated: removing the link or taking the NIGHT back does. The devnet test
-runs Midnight's mapping validator, not its node, with a stand-in for NIGHT.
+remove it in one small transaction. Removing the link stops new NIGHT
+outputs from generating DUST, but outputs made while it stood keep
+generating for the agent until `dust-take` spends them. A freeze does not stop
+DUST already being generated. If two entries name the link, Midnight counts
+neither: `dust-status` lists them, and `dust-remove` with a reference removes
+one. The devnet test runs Midnight's mapping validator, not its node, with a
+stand-in for NIGHT.
 
 ### Give an AI agent its vault over MCP
 

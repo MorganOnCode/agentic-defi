@@ -242,10 +242,22 @@ credential `Script(dust_link)`), and the `c_wallet` its mapping entry names.
   unregister it.
 
 The client counts as NIGHT only preprod's test cNIGHT (policy
-`d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1`, empty asset name)
-and refuses mainnet, whose mapping validator is another script. Removing the
-link moves no NIGHT, and taking NIGHT back spends a bounded number of outputs
-per transaction, so neither can outgrow a transaction's limits.
+`d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1`, empty asset name,
+counted in Stars: 1 NIGHT is 1,000,000 Stars) and refuses mainnet, whose
+mapping validator is another script. It accepts a DUST address as bech32m
+(`mn_dust_preprod1…`) or hex, and only when its bytes are a DUST public key
+Midnight's node accepts: a SCALE-encoded scalar below the BLS12-381 group
+order.
+
+Midnight's node records the DUST recipient per NIGHT output, from the
+registration in force when the output was created, and ends that output's
+generation when it is spent. So a link or a move also spends the NIGHT
+outputs and re-creates them at the same address, up to a batch per
+transaction (10 by default); the client marks outputs made before the current
+entry as pending, and a rotation re-creates them. Removing the entry moves no
+NIGHT; taking NIGHT back spends a batch of outputs per transaction. When a
+transaction would be too large, the operator retries with a smaller batch and
+continues with another transaction; none of these needs every output in one.
 
 What it gives: the mapping entry naming the agent's DUST address is under the
 operator's key and the fleet's freeze, and an agent key never holds NIGHT.
@@ -258,13 +270,17 @@ What it does not give:
   agent getting DUST is a goal, not a property. Midnight's documentation gives
   about 12 hours from registration to DUST.
 - **A freeze does not stop DUST already generated or being generated.** It
-  stops new entries and moves; removing the entry, or moving the NIGHT out of
-  the NIGHT address, is what ends generation.
+  stops new entries and moves. Removing the entry stops outputs created after
+  it from generating; outputs created while the entry stood keep generating
+  for the DUST address they recorded until the owner spends them, so only
+  taking the NIGHT back ends the agent's DUST.
 - **Stray entries.** Anyone can send an output to the mapping validator's
   address with any datum, without the auth token; only the token's minting
-  runs the mapping validator, and so this script. Two entries made in two
-  transactions are not seen by either; the client refuses to register while
-  one exists.
+  runs the mapping validator, and so this script; the client reads only
+  entries holding the token. Two entries made in two transactions are not
+  seen by either, and Midnight's node counts neither while both exist. The
+  client refuses to link or move while one exists, lists both, and removes
+  one by its reference.
 - **The DUST address is the owner's word.** Nothing on Cardano proves it is
   the agent's.
 
