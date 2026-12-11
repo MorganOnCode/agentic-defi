@@ -280,7 +280,15 @@ What it does not give:
   entries holding the token. Two entries made in two transactions are not
   seen by either, and Midnight's node counts neither while both exist. The
   client refuses to link or move while one exists, lists both, and removes
-  one by its reference.
+  one by its reference. NIGHT created while both stood had no single
+  recipient; the removal that ends the conflict re-creates it, up to a batch,
+  and a targeted rotation re-creates the rest.
+- **NIGHT the client cannot spend.** An output sent to the NIGHT address with
+  only a datum hash still generates on Midnight, but this client neither
+  rotates nor takes it back; it is counted apart, never as moved or cut.
+- **Reads.** Every decision reads the chain through a provider; an empty
+  answer is confirmed before it counts as "nothing there", since the Mesh
+  providers answer an empty list when a request fails.
 - **The DUST address is the owner's word.** Nothing on Cardano proves it is
   the agent's.
 

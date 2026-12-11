@@ -249,10 +249,14 @@ transaction by default, and takes a smaller batch as its last argument when a
 transaction would be too large; `dust-rotate` finishes what a partial move or
 link left pending.
 
-The console shows each vault's link: the DUST address it names, the NIGHT its
-address holds and any outputs still pending a rotation. With a Midnight wallet
-installed, the operator can connect it to see the DUST balance of the wallet
-the link names.
+The console shows each vault's link as three separate facts. The first is the
+Cardano entry: the DUST address it names, the NIGHT its address holds and any
+outputs still pending a rotation. The second is Midnight's own registration of
+the link's reward address, read from Midnight's preprod indexer when
+`MIDNIGHT_INDEXER_URL` (and its key, if it needs one) is set in `.env.local`,
+and otherwise shown as unavailable. The third is the agent's DUST: with a
+Midnight wallet installed, the operator can connect it, and the console shows
+its spendable DUST and cap when its address is the one the link names.
 
 Only the owner links, moves or removes the link, or moves the NIGHT. A new
 link or a move needs the fleet running and the vault on chain; removing the
@@ -262,7 +266,12 @@ outputs from generating DUST, but outputs made while it stood keep
 generating for the agent until `dust-take` spends them. A freeze does not stop
 DUST already being generated. If two entries name the link, Midnight counts
 neither: `dust-status` lists them, and `dust-remove` with a reference removes
-one. The devnet test runs Midnight's mapping validator, not its node, with a
+one. That removal also re-creates the NIGHT deposited while both stood, which
+had no single recipient; `dust-rotate <name> "" <txHash#index>...` re-creates
+any it could not fit. NIGHT sent to the address with only a datum hash is
+counted apart: this client cannot spend it, so it keeps its earlier recipient.
+The commands report Cardano only, and stop rather than guess when the chain
+provider cannot be read. The devnet test runs Midnight's mapping validator, not its node, with a
 stand-in for NIGHT.
 
 ### Give an AI agent its vault over MCP
