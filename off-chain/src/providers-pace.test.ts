@@ -236,8 +236,35 @@ describe("requests to a shared Blockfrost key", () => {
     // As BuiltTx.submit throws it to the CLI, the agent, the MCP server and the console: the provider's error kept as cause.
     const wrapped = new TxPlanError("SUBMIT_FAILED", "the outcome of the delivery is unknown", { cause: raw });
     expect(wrapped.message).not.toContain(TX_HASH);
-    for (const err of [raw, wrapped]) expect(failureText(err)).toContain(`outcome unknown: transaction ${TX_HASH}`);
+    expect(failureText(raw)).toBe(`the provider answered 429 to the submit and could not confirm transaction ${TX_HASH}; its outcome is unknown`);
+    expect(failureText(wrapped)).toBe(`the outcome of the delivery is unknown (the provider could not confirm transaction ${TX_HASH}; its outcome is unknown)`);
+  }, 15_000);
+
+  it("keeps any other error's own message, BigInt details included", () => {
+    // As Mesh reports a funding failure: details with lovelace as BigInt.
+    const funding = new TxPlanError("SUBMIT_FAILED", "not enough lovelace in the float", { cause: { needed: 2_000_000n, available: 1_000_000n } });
+    expect(failureText(funding)).toBe("not enough lovelace in the float");
+    expect(unknownSubmitHash(funding)).toBeNull();
     expect(failureText(new Error("Refusing to co-sign: expired"))).toBe("Refusing to co-sign: expired");
+  });
+
+  it("holds other reads only for the usual wait when the one lookup is refused without a Retry-After", async () => {
+    const seen: { at: number; what: string }[] = [];
+    const origin = await serve((req, res) => {
+      seen.push({ at: Date.now(), what: `${req.method} ${req.url}` });
+      if (req.method === "POST") return res.writeHead(429, { "retry-after": "1" }).end(overLimit);
+      if (req.url?.startsWith("/txs/")) return res.writeHead(429).end(overLimit);
+      res.end(JSON.stringify(latest));
+    });
+    const provider = providerAt("https://lookup-no-header.example-port.dmtr.host", origin, 5);
+    const failure = await provider.submitTx(TX).then(() => "resolved", (e: unknown) => e);
+    expect(unknownSubmitHash(failure)).toBe(TX_HASH);
+    await expect(provider.get("blocks/latest")).resolves.toEqual(latest);
+    const [, lookup, next] = seen;
+    expect(lookup.what).toBe(`GET /txs/${TX_HASH}`);
+    // The first try's 1 s wait, not the 64 s of a sixth.
+    expect(next.at - lookup.at).toBeGreaterThanOrEqual(1000);
+    expect(next.at - lookup.at).toBeLessThan(3000);
   }, 15_000);
 
   it("refuses a rate that is not above 0 and at most a Demeter key's 5 a second", () => {

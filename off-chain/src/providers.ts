@@ -55,7 +55,7 @@ export function pacedBlockfrost(url: string, maxPerSecond: number): BlockfrostPr
   return provider;
 }
 
-type AxiosConfig = { _retries?: number; method?: string; url?: string; data?: unknown };
+type AxiosConfig = { _retries?: number; _once?: boolean; method?: string; url?: string; data?: unknown };
 type AxiosLike = {
   defaults: { baseURL: string; headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
   interceptors: {
@@ -139,7 +139,7 @@ function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): 
       // A refused submit is reconciled whatever the Retry-After said: its hash
       // is the only way to tell whether the transaction went through.
       if ((config.method ?? "get").toLowerCase() === "post" && String(config.url).endsWith("tx/submit")) return reconcileSubmit(http, config);
-      if (spentQuota || (config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
+      if (spentQuota || config._once || (config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
       config._retries = tries + 1;
       return http.request(config);
     },
@@ -161,9 +161,10 @@ async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<un
   }
   if (txHash) {
     try {
-      // One request: marked as already retried, so its own 429 is not sent
-      // again. Found only when the record names this very transaction.
-      const found = (await http.request({ method: "get", url: `txs/${txHash}`, _retries: RETRIES_ON_429 })) as { data?: { hash?: unknown } };
+      // One request: its own 429 is not sent again, and as a first try it
+      // holds the process only for the usual wait. Found only when the record
+      // names this very transaction.
+      const found = (await http.request({ method: "get", url: `txs/${txHash}`, _once: true })) as { data?: { hash?: unknown } };
       if (found?.data?.hash === txHash) return { status: 200, data: txHash, headers: {}, config };
     } catch {
       // not found (or not readable): unknown, below
@@ -173,35 +174,45 @@ async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<un
     status: 429,
     outcome: "unknown",
     txHash,
-    message: `the provider answered 429 to a transaction submit and the transaction ${txHash || "(hash unreadable)"} is not on chain yet: its outcome is unknown, so check that hash before sending it again`,
+    message: `the provider answered 429 to the submit and could not confirm transaction ${txHash || "(hash unreadable)"}; its outcome is unknown`,
   };
+}
+
+/** A Mesh provider error as an object: Mesh throws provider errors as JSON text. */
+function parsedError(e: unknown): unknown {
+  if (typeof e !== "string") return e;
+  try {
+    return JSON.parse(e);
+  } catch {
+    return e;
+  }
 }
 
 /**
  * The hash of a submit whose outcome is unknown (see reconcileSubmit), found
  * in the error or the errors it wraps: Mesh's provider throws it as JSON text,
  * and BuiltTx.submit wraps that in a TxPlanError and keeps it as `cause`.
- * Null otherwise.
+ * Fields are read, never the whole error serialized: Mesh's errors can carry
+ * BigInt details, which JSON.stringify refuses. Null otherwise.
  */
 export function unknownSubmitHash(err: unknown): string | null {
   for (let e: unknown = err, depth = 0; e != null && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
-    const m = /"outcome":"unknown","txHash":"([0-9a-f]{64})"/.exec(typeof e === "string" ? e : (JSON.stringify(e) ?? ""));
-    if (m) return m[1];
+    const o = parsedError(e) as { outcome?: unknown; txHash?: unknown } | null;
+    if (o && typeof o === "object" && o.outcome === "unknown" && typeof o.txHash === "string" && /^[0-9a-f]{64}$/.test(o.txHash)) return o.txHash;
   }
   return null;
 }
 
 /**
- * An error as a person reads it. A submit whose outcome is unknown names its
- * hash, which Mesh's submit wrapper leaves out of its own message; Mesh's
- * providers throw plain text, which has no `message`.
+ * An error as a person reads it: its own message, and for a submit whose
+ * outcome is unknown the hash the provider could not confirm, which Mesh's
+ * submit wrapper leaves out of its message.
  */
 export function failureText(err: unknown): string {
-  const text = err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+  const o = parsedError(err) as { message?: unknown } | null;
+  const text = o && typeof o === "object" && typeof o.message === "string" ? o.message : String(err);
   const hash = unknownSubmitHash(err);
-  return hash
-    ? `outcome unknown: transaction ${hash} may have been submitted (the provider answered 429 and the chain does not show it yet); check that hash before sending it again. ${text}`
-    : text;
+  return hash && !text.includes(hash) ? `${text} (the provider could not confirm transaction ${hash}; its outcome is unknown)` : text;
 }
 
 /**
