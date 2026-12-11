@@ -38,8 +38,9 @@ fi
 LAUNCH=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
-# (cardano-node, submit-api, ogmios, yaci-store), found by this launch's token
-# the way `just clean` finds the launch `just dev` made (scripts/devnet-stop.sh).
+# (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
+# group, the way `just clean` stops the launch `just dev` made
+# (scripts/devnet-stop.sh).
 # The npm CLI has no `down` command, and killing just the `yaci-devkit` wrapper
 # orphans the `yaci-cli` it spawned, which keeps running (and restarts the node
 # it supervises). Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
@@ -74,15 +75,19 @@ trap 'teardown 143' TERM
 PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
 
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
-# Mark the launch with a token, so teardown, or a later `just clean` if this
-# script is killed outright, stops exactly this devnet. The process carrying
-# the token writes the record itself and then becomes the wrapper, so the
-# record never exists without a process that carries its token.
-LAUNCH="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-[ "${#LAUNCH}" -eq 32 ] || { echo "✗ Could not make a launch token."; exit 1; }
-mkdir -p .devnet-launches
-# shellcheck disable=SC2016,SC2086 # expanded by the inner sh; PORT_ARGS is empty or two words
-DEVNET_LAUNCH="$LAUNCH" nohup sh -c ': > ".devnet-launches/$DEVNET_LAUNCH" && exec yaci-devkit up --enable-yaci-store "$@"' sh $PORT_ARGS >"$LOG" 2>&1 &
+# Start the devnet as a recorded launch leading its own process group
+# (scripts/devnet-launch.sh), so teardown, or a later `just clean` if this
+# script is killed outright, stops exactly this devnet. `setsid` gives it the
+# group on Linux; job control does elsewhere (macOS). Without one,
+# devnet-launch.sh refuses to start and the readiness wait below fails.
+if command -v setsid >/dev/null 2>&1; then
+  nohup setsid sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+else
+  set -m 2>/dev/null
+  nohup sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+  set +m
+fi
+LAUNCH=$!
 
 echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
 node -e "
