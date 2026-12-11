@@ -123,7 +123,10 @@ agent-1's key expiry and budget left.
 ### Public reads (no key)
 
 These read the deployment record and the chain through the provider; they
-need no wallet and change nothing.
+need no wallet and change nothing on chain. `just trail` does write local
+files: a rerun replaces the earlier exports under `trails/`, and removes the
+earlier CSV when the new reading finds no payment and cannot be checked as
+complete.
 
 | Command | What you should see |
 |---------|---------------------|
@@ -201,9 +204,12 @@ which 67.97 ADA is reference scripts the owner can spend back.
 
 ## What the demo covers, against the hackathon rules
 
-The rules require the repository contents below and a pitch: a PDF in the
-final commit, or a recorded call of about 20 minutes for shortlisted teams.
-They do not ask for a video; the [video script](video-script.md)'s short
+The rules require the repository contents below and a pitch PDF showing
+possible profitability. A team may put the PDF in the final commit by
+13 December 18:00 UTC. Otherwise, teams asked to present give the pitch on a
+recorded call of about 20 minutes on 15 December, and every other team uploads
+the PDF to the repository by 15 December 18:00 UTC. The rules do not ask for a
+video; the [video script](video-script.md)'s short
 video is optional and replaces neither.
 
 | The rules ask for | Where the demo shows it |
