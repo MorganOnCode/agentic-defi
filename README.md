@@ -266,9 +266,10 @@ outputs from generating DUST, but outputs made while it stood keep
 generating for the agent until `dust-take` spends them. A freeze does not stop
 DUST already being generated. If two entries name the link, Midnight counts
 neither: `dust-status` lists them, and `dust-remove` with a reference removes
-one. That removal also re-creates the NIGHT deposited while both stood, which
-had no single recipient; `dust-rotate <name> "" <txHash#index>...` re-creates
-any it could not fit. NIGHT sent to the address with only a datum hash is
+one. When that leaves a single entry, the same transaction re-creates every
+NIGHT output made since that entry, as NIGHT made during the conflict had no
+single recipient; if they do not fit one transaction, the removal is refused
+and `dust-take` comes first. NIGHT sent to the address with only a datum hash is
 counted apart: this client cannot spend it, so it keeps its earlier recipient.
 The commands report Cardano only, and stop rather than guess when the chain
 provider cannot be read. The devnet test runs Midnight's mapping validator, not its node, with a
