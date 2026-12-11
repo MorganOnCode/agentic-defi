@@ -31,7 +31,7 @@ completion, security and tools.
 
 ## 1. The three-minute video
 
-About 400 words of narration, read at about 140 words a minute.
+About 340 words of narration, read at about 140 words a minute, which leaves room for pauses.
 
 | Time | On screen | Narration |
 |------|-----------|-----------|
