@@ -174,8 +174,13 @@ async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<un
     status: 429,
     outcome: "unknown",
     txHash,
-    message: `the provider answered 429 to the submit and could not confirm transaction ${txHash || "(hash unreadable)"}; its outcome is unknown`,
+    message: unknownSubmitMessage(txHash || "(hash unreadable)"),
   };
+}
+
+/** What a refused submit's one lookup establishes, and no more. */
+function unknownSubmitMessage(txHash: string): string {
+  return `the provider answered 429 to the submit and could not confirm transaction ${txHash}; its outcome is unknown`;
 }
 
 /** A Mesh provider error as an object: Mesh throws provider errors as JSON text. */
@@ -204,15 +209,17 @@ export function unknownSubmitHash(err: unknown): string | null {
 }
 
 /**
- * An error as a person reads it: its own message, and for a submit whose
- * outcome is unknown the hash the provider could not confirm, which Mesh's
- * submit wrapper leaves out of its message.
+ * An error as a person reads it. A submit whose outcome is unknown reads the
+ * same however it arrives, as the provider's text or inside Mesh's submit
+ * wrapper: the wrapper's own words are about calling submit() again on the
+ * same object, which repeating a command, a tool call or a console action
+ * does not do. Any other error keeps its own message.
  */
 export function failureText(err: unknown): string {
-  const o = parsedError(err) as { message?: unknown } | null;
-  const text = o && typeof o === "object" && typeof o.message === "string" ? o.message : String(err);
   const hash = unknownSubmitHash(err);
-  return hash && !text.includes(hash) ? `${text} (the provider could not confirm transaction ${hash}; its outcome is unknown)` : text;
+  if (hash) return unknownSubmitMessage(hash);
+  const o = parsedError(err) as { message?: unknown } | null;
+  return o && typeof o === "object" && typeof o.message === "string" ? o.message : String(err);
 }
 
 /**

@@ -233,11 +233,17 @@ describe("requests to a shared Blockfrost key", () => {
     // As provider.submitTx throws it to the console's co-sign: Mesh's plain text.
     const raw = await provider.submitTx(TX).then(() => "resolved", (e: unknown) => e);
     expect(typeof raw).toBe("string");
-    // As BuiltTx.submit throws it to the CLI, the agent, the MCP server and the console: the provider's error kept as cause.
-    const wrapped = new TxPlanError("SUBMIT_FAILED", "the outcome of the delivery is unknown", { cause: raw });
+    // As BuiltTx.submit throws it to the CLI, the agent, the MCP server and the console, in the
+    // pinned SDK's own words for a rate-limited submit, with the provider's error kept as cause.
+    const wrapped = new TxPlanError(
+      "SUBMIT_FAILED",
+      "the submitter's error is a rate limit or an exhausted quota (HTTP 429); the outcome of the delivery is unknown: the transaction may be on its way; the same submit() sends the same bytes again. Do not build another transaction to retry it: a new build may select other inputs, and both may land.",
+      { cause: raw },
+    );
     expect(wrapped.message).not.toContain(TX_HASH);
-    expect(failureText(raw)).toBe(`the provider answered 429 to the submit and could not confirm transaction ${TX_HASH}; its outcome is unknown`);
-    expect(failureText(wrapped)).toBe(`the outcome of the delivery is unknown (the provider could not confirm transaction ${TX_HASH}; its outcome is unknown)`);
+    const receipt = `the provider answered 429 to the submit and could not confirm transaction ${TX_HASH}; its outcome is unknown`;
+    expect(failureText(raw)).toBe(receipt);
+    expect(failureText(wrapped)).toBe(receipt);
   }, 15_000);
 
   it("keeps any other error's own message, BigInt details included", () => {
