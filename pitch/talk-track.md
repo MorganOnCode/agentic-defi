@@ -58,8 +58,8 @@ script as the limits, so an owner who strips the fee also strips the limits.
 
 Walk the example: a $10 float, $50 a day, a 7-day key. A thief with the agent's
 key takes at most $360, or $410 if the key was issued mid-day. Agent
-withdrawals end on their own when the key expires, or within about a minute
-and a half of a freeze on preprod; the owner can still close a frozen vault
+withdrawals end on their own when the key expires, or once a freeze applies,
+which took 88 seconds on preprod; the owner can still close a frozen vault
 and recover its funds. Say plainly what is not covered: what is
 already in the float, which a freeze does not reach, and the owner key.
 
