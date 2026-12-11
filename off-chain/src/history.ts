@@ -92,6 +92,25 @@ type TxRead = { inputs: { txHash: string; index: number }[]; signers?: string[] 
  * there the signers stay unread, since a body's required signers are not
  * every key that signed.
  */
+/**
+ * Every transaction at `address`. Mesh's KoiosProvider sends its default
+ * order ("desc") to Koios, which answers 400 because it takes PostgREST
+ * orders, and then returns [] as if the address had none. A vault address
+ * always has at least its creation, so an empty answer is asked again with an
+ * order Koios accepts; Blockfrost-shaped providers answer the first call.
+ */
+export async function addressTxs(provider: IFetcher, address: string) {
+  const first = await provider.fetchAddressTxs(address);
+  if (first.length > 0) return first;
+  const koiosOrder = { maxPage: 20, order: "block_height.asc" } as unknown as Parameters<IFetcher["fetchAddressTxs"]>[1];
+  try {
+    return await provider.fetchAddressTxs(address, koiosOrder);
+  } catch {
+    // A provider that rejects this order already answered the first call.
+    return first;
+  }
+}
+
 async function readTx(provider: IFetcher, hash: string): Promise<TxRead | undefined> {
   const cbor = await txCbor(provider, hash);
   if (cbor) {
@@ -178,7 +197,7 @@ export async function vaultHistory(vault: Vault, treasury: string): Promise<Vaul
   const spends: VaultSpend[] = [];
   let prev: { ref: string; held: bigint } | undefined;
   try {
-    const txs = (await provider.fetchAddressTxs(vault.address)).sort(
+    const txs = (await addressTxs(provider, vault.address)).sort(
       (a, b) => Number(a.slot) - Number(b.slot) || Number(a.index) - Number(b.index),
     );
     for (const tx of txs) {
