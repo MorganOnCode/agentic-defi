@@ -8,9 +8,10 @@ Two scripts for devex-hackathon (a working name), both built from the
 2. [A run of show for the recorded pitch call](#2-the-pitch-call-about-20-minutes),
    about 20 minutes, if the project is shortlisted.
 
-The rules require a pitch PDF: in the final commit by 13 December 18:00 UTC,
-or else, for teams asked to present, on a recorded call of about 20 minutes on
-15 December, and for every other team, uploaded to the repository by
+The rules require a pitch showing possible profitability. A team may put it
+as a PDF in the final commit by 13 December 18:00 UTC. Otherwise, shortlisted
+teams present it on a recorded call of about 20 minutes on 15 December, and
+teams not asked to present must upload it as a PDF to the repository by
 15 December 18:00 UTC. The short video replaces none of these. The
 pitch must show where the money comes from: who pays, how it earns and why
 now. Both scripts answer those three, and the call also walks the five judging

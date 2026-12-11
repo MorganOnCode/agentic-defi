@@ -204,13 +204,13 @@ which 67.97 ADA is reference scripts the owner can spend back.
 
 ## What the demo covers, against the hackathon rules
 
-The rules require the repository contents below and a pitch PDF showing
-possible profitability. A team may put the PDF in the final commit by
-13 December 18:00 UTC. Otherwise, teams asked to present give the pitch on a
-recorded call of about 20 minutes on 15 December, and every other team uploads
-the PDF to the repository by 15 December 18:00 UTC. The rules do not ask for a
-video; the [video script](video-script.md)'s short
-video is optional and replaces neither.
+The rules require the repository contents below and a pitch showing possible
+profitability. A team may put the pitch as a PDF in the final commit by
+13 December 18:00 UTC. Otherwise, shortlisted teams present the pitch on a
+recorded call of about 20 minutes on 15 December, and teams not asked to
+present must upload it as a PDF to the repository by 15 December 18:00 UTC.
+The rules do not ask for a video; the [video script](video-script.md)'s short
+video is optional and replaces neither the pitch nor the call.
 
 | The rules ask for | Where the demo shows it |
 |-------------------|-------------------------|
@@ -222,7 +222,7 @@ video is optional and replaces neither.
 | Innovation and real-world use | The story: a treasury giving its agent a budget, with an MCP server for the agent (step 15) |
 | Completion | Create, refill, pay, co-sign, change limits, freeze, close, trail, drip: all on preprod |
 | Security | Steps 8, 10 and 12 refused by the rule; the devnet attack list in part 4; the threat model in [`spec/agent-vault.md`](../spec/agent-vault.md) |
-| A pitch showing who pays, how it earns and why now | The [video script](video-script.md)'s pitch call segments; the pitch PDF itself is a separate deliverable |
+| A pitch showing who pays, how it earns and why now | The [video script](video-script.md)'s pitch call segments; the pitch itself is a separate deliverable: presented on the call if shortlisted, otherwise a PDF in the repository |
 
 ## Limits to say out loud
 
