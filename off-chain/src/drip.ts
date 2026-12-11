@@ -21,6 +21,7 @@ import {
 } from "@contracts-library/meshjs";
 
 import { bundledBlueprint, findValidator } from "./blueprint.js";
+import { readAddressUTxOs } from "./providers.js";
 import { chainTime, type ChainInput, VAULT_TOKEN_NAME, type Vault, vaultDatum } from "./vault.js";
 
 // The vesting drip (spec/agent-vault.md, "Vesting drip"): a treasury locks ADA
@@ -180,7 +181,7 @@ export function dripSummary(locks: DripLock[], now: number): DripSummary {
 
 /** Every UTxO at the public vesting address: read once and shared by every vault's drip. */
 export async function vestingUtxos(input: ChainInput, networkId: 0 | 1): Promise<UTxO[]> {
-  return input.provider.fetchAddressUTxOs(vestingScriptAddress(networkId));
+  return readAddressUTxOs(input.provider, vestingScriptAddress(networkId));
 }
 
 export class Drip {

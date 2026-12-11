@@ -14,6 +14,7 @@ import {
   utxosAfter,
 } from "@meshsdk/core";
 
+import { readAddressUTxOs } from "./providers.js";
 import {
   budgetLeft,
   type SpendQuote,
@@ -119,7 +120,7 @@ export type PayResult =
 
 /** What a vault's float holds: the budget asset and lovelace. */
 export async function floatHoldings(vault: Vault): Promise<{ budget: bigint; lovelace: bigint }> {
-  const utxos = await vault.input.provider.fetchAddressUTxOs(vault.deployment.float);
+  const utxos = await readAddressUTxOs(vault.input.provider, vault.deployment.float);
   const sum = (unit: string) =>
     utxos
       .flatMap((u) => u.output.amount)

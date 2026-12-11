@@ -51,6 +51,7 @@ import {
   type WalletDatum,
 } from "@contracts-library/meshjs";
 
+import { readAddressUTxOs } from "./providers.js";
 import { bundledBlueprint, findValidator } from "./blueprint.js";
 
 // The agent vault (devex-hackathon): one ContractsLibrary smart wallet per
@@ -521,7 +522,7 @@ export async function findNftUtxo(
   address: string,
   unit: string,
 ): Promise<UTxO | undefined> {
-  const utxos = await fetcher.fetchAddressUTxOs(address);
+  const utxos = await readAddressUTxOs(fetcher, address);
   const found = utxos.find((u) => u.output.amount.some((a) => a.unit === unit && a.quantity === "1"));
   // Every NFT output here holds an inline datum, so its hash adds nothing,
   // and the Yaci indexer can report one that is not the hash of the datum
