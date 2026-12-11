@@ -4,18 +4,30 @@
 // NIGHT here is a stand-in token minted by the owner: the mapping validator
 // never reads it; only Midnight's node does, which no devnet runs.
 //
-// The owner links the vault's NIGHT to an agent DUST address, moves the link
-// to another, freezes the fleet, removes the link while frozen and takes the
-// NIGHT back. The node refuses, for a failing script and with nothing changed:
-// a link or move or removal signed by the agent instead of the owner, a link
-// creating two entries, a link without the vault on chain, a link or move
-// while the fleet is frozen, and the agent taking the NIGHT. Runs only when a
+// The owner sends NIGHT in two outputs, links it to an agent DUST address
+// (the NIGHT address's payment and stake parts both the link script), moves
+// the link to another, freezes the fleet, removes the link while frozen and
+// takes the NIGHT back one output per transaction. The node refuses, for a
+// failing script and with nothing changed: a link or move or removal signed by
+// the agent instead of the owner (built without moving NIGHT, so the link's
+// withdraw-0 alone decides), a link creating two entries, a link without the
+// vault on chain, a link or move while the fleet is frozen, and the agent
+// taking the NIGHT. Runs only when a
 // devnet is up (INDEXER_URL) and the blueprint is bundled; `just test` starts it.
 
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { type BuiltTx, ForgeScript, type MeshWallet, mint, resolveScriptHash, TxBuilder, YaciProvider } from "@meshsdk/core";
+import {
+  type BuiltTx,
+  deserializeAddress,
+  ForgeScript,
+  type MeshWallet,
+  mint,
+  resolveScriptHash,
+  TxBuilder,
+  YaciProvider,
+} from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "../src/blueprint.js";
@@ -104,26 +116,33 @@ const NIGHT_NAME = "4e49474854";
       const vault = new Vault(input, deployment, ctx);
       await submit(provider, await vault.create(owner.wallet, [{ unit: "lovelace", quantity: (50n * ADA).toString() }]));
 
-      const link = new DustLink(input, vault);
-      const attack = new DustLink(attackInput, vault);
-      expect(link.mappingHash).toBe("7e69087d98fac5869eac14e13dfb6f98228c41e638aa2a59d1f85e9c");
-
-      // Midnight's networks have the mapping validator's stake credential
-      // registered (a move runs its withdraw-0); this devnet needs it once.
-      await submit(provider, await registerMappingStake(input, owner.wallet));
-      await submit(provider, await link.register(owner.wallet));
-
-      // Stand-in NIGHT: 1,000 units under a policy only the owner signs.
+      // Stand-in NIGHT: 1,005 units under a policy only the owner signs.
       const forge = ForgeScript.withOneSignature(owner.address);
       const nightUnit = resolveScriptHash(forge) + NIGHT_NAME;
       await submit(provider, await new TxBuilder({ network, provider }).build(
-        [mint.native({ script: forge, assets: { [NIGHT_NAME]: 1000n } })],
+        [mint.native({ script: forge, assets: { [NIGHT_NAME]: 1005n } })],
         { payer: owner.wallet },
       ));
-      await submit(provider, await link.depositNight(owner.wallet, [{ unit: nightUnit, quantity: "1000" }]));
-      const nightHeld = async () =>
-        (await link.status()).held.find((a) => a.unit === nightUnit)?.quantity ?? "0";
-      expect(await nightHeld()).toBe("1000");
+
+      const link = new DustLink(input, vault, { nightUnit });
+      const attack = new DustLink(attackInput, vault, { nightUnit });
+      expect(link.mappingHash).toBe("7e69087d98fac5869eac14e13dfb6f98228c41e638aa2a59d1f85e9c");
+
+      // Midnight's networks have the mapping validator's stake credential
+      // registered (a move runs its withdraw-0); a devnet needs it once, and
+      // an earlier run on the same devnet may have done it already.
+      try {
+        await submit(provider, await registerMappingStake(input, owner.wallet));
+      } catch (err) {
+        if (!/Registered/i.test((err as Error).message)) throw err;
+      }
+      await submit(provider, await link.register(owner.wallet));
+
+      await submit(provider, await link.depositNight(owner.wallet, 600n));
+      await submit(provider, await link.depositNight(owner.wallet, 400n));
+      const nightHeld = async () => (await link.status()).night;
+      expect(await nightHeld()).toBe(1000n);
+      expect((await link.status()).nightOutputs).toBe(2);
 
       const state = async () => ({
         entries: (await link.entries()).map((e) => `${e.utxo.input.txHash}#${e.utxo.input.outputIndex}`),
@@ -147,25 +166,32 @@ const NIGHT_NAME = "4e49474854";
       };
 
       // --- link -------------------------------------------------------------
-      await refused("a link signed by the agent", () => attack.link(agent.wallet, DUST_A, { signer: agent.keyHash }), agent.wallet);
+      await refused("a link signed by the agent", () => attack.link(agent.wallet, DUST_A, { signer: agent.keyHash, noRotation: true }), agent.wallet);
       await refused("a link creating two entries", () => attack.link(owner.wallet, DUST_A, { entries: 2 }), owner.wallet);
       await refused("a link without the vault on chain", () => attack.link(owner.wallet, DUST_A, { withoutVault: true }), owner.wallet);
 
       const linked = await link.link(owner.wallet, DUST_A);
       await submit(provider, linked);
-      const [entryA, ...moreA] = await link.entries();
+      const [entryA, ...moreA] = await link.linked();
       expect(moreA, "one entry").toEqual([]);
       expect(entryA?.dustAddress).toBe(DUST_A);
       expect(entryA?.authentic, "the entry holds the mapping's auth token").toBe(true);
       expect(entryA?.utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity).toBe(MAPPING_ENTRY_LOVELACE.toString());
-      expect((await link.nightUtxos()).map((u) => u.input.txHash), "the NIGHT moved in the link").toEqual([linked.txHash]);
-      expect(await nightHeld()).toBe("1000");
+      expect((await link.nightUtxos()).map((u) => u.input.txHash), "both NIGHT outputs moved into one in the link").toEqual([linked.txHash]);
+      expect(await nightHeld()).toBe(1000n);
+      // Read the confirmed NIGHT output's address on its own: both its
+      // payment and its stake part must be the link script, the credential
+      // the entry names.
+      const confirmed = (await provider.fetchUTxOs(linked.txHash)).find((u) => u.output.amount.some((a) => a.unit === nightUnit));
+      const parts = deserializeAddress(confirmed!.output.address);
+      expect(parts.scriptHash, "NIGHT output's payment part").toBe(link.hash);
+      expect(parts.stakeScriptCredentialHash, "NIGHT output's stake part").toBe(link.hash);
       await expect(link.link(owner.wallet, DUST_B)).rejects.toThrow(/already linked/);
 
       // --- move -------------------------------------------------------------
-      await refused("a move signed by the agent", () => attack.move(agent.wallet, DUST_B, { signer: agent.keyHash }), agent.wallet);
+      await refused("a move signed by the agent", () => attack.move(agent.wallet, DUST_B, { signer: agent.keyHash, noRotation: true }), agent.wallet);
       await submit(provider, await link.move(owner.wallet, DUST_B));
-      const [entryB, ...moreB] = await link.entries();
+      const [entryB, ...moreB] = await link.linked();
       expect(moreB, "still one entry").toEqual([]);
       expect(entryB?.dustAddress).toBe(DUST_B);
       expect(entryB?.authentic).toBe(true);
@@ -180,22 +206,40 @@ const NIGHT_NAME = "4e49474854";
       await refused("a move while the fleet is frozen", () => attack.move(owner.wallet, DUST_A, { unchecked: true }), owner.wallet);
       await refused("a removal signed by the agent", () => attack.remove(agent.wallet, { signer: agent.keyHash }), agent.wallet);
 
-      await submit(provider, await link.remove(owner.wallet));
+      // Other registrations may share the mapping address on this devnet, so
+      // the burn is read as this link's entry gone and one token fewer there.
+      const tokensAtMapping = async () =>
+        (await provider.fetchAddressUTxOs(link.mappingAddress))
+          .flatMap((u) => u.output.amount)
+          .filter((a) => a.unit === link.mappingHash)
+          .reduce((n, a) => n + BigInt(a.quantity), 0n);
+      const tokensBefore = await tokensAtMapping();
+      const removal = await link.remove(owner.wallet);
+      await submit(provider, removal);
       expect(await link.entries(), "no entry names the link").toEqual([]);
-      const tokens = (await provider.fetchAddressUTxOs(link.mappingAddress)).flatMap((u) => u.output.amount).filter((a) => a.unit === link.mappingHash);
-      expect(tokens, "the auth token is burned").toEqual([]);
+      expect(await tokensAtMapping(), "one auth token fewer at the mapping").toBe(tokensBefore - 1n);
+      const removalOutputs = (await provider.fetchUTxOs(removal.txHash)).flatMap((u) => u.output.amount);
+      expect(removalOutputs.filter((a) => a.unit === link.mappingHash), "the removal keeps no auth token").toEqual([]);
 
       await refused("a link while the fleet is frozen", () => attack.link(owner.wallet, DUST_A, { unchecked: true }), owner.wallet);
       await expect(link.link(owner.wallet, DUST_A)).rejects.toThrow(/frozen/);
 
-      await refused("the agent taking the NIGHT", () => attack.takeNight(agent.wallet, { signer: agent.keyHash }), agent.wallet);
-      await submit(provider, await link.takeNight(owner.wallet));
-      expect(await nightHeld()).toBe("0");
+      await refused("the agent taking the NIGHT", async () => (await attack.takeNight(agent.wallet, { signer: agent.keyHash })).built, agent.wallet);
+      // Recovery is bounded per transaction and repeatable: with a second
+      // output there, one output per transaction takes two transactions.
+      await submit(provider, await link.depositNight(owner.wallet, 5n));
+      const first = await link.takeNight(owner.wallet, { maxInputs: 1 });
+      expect([first.taken, first.left]).toEqual([1, 1]);
+      await submit(provider, first.built);
+      const second = await link.takeNight(owner.wallet, { maxInputs: 1 });
+      expect([second.taken, second.left]).toEqual([1, 0]);
+      await submit(provider, second.built);
+      expect(await nightHeld()).toBe(0n);
       const ownerNight = (await provider.fetchAddressUTxOs(owner.address))
         .flatMap((u) => u.output.amount)
         .filter((a) => a.unit === nightUnit)
         .reduce((s, a) => s + BigInt(a.quantity), 0n);
-      expect(ownerNight, "the NIGHT is back with the owner").toBe(1000n);
+      expect(ownerNight, "the NIGHT is back with the owner").toBe(1005n);
     },
     900_000,
   );
