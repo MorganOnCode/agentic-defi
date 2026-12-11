@@ -3,12 +3,12 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { blockfrostAt, requestRate } from "./providers.js";
+import { blockfrostAt, demeterUrl, pacedBlockfrost, requestRate } from "./providers.js";
 
-// The captain's Demeter key allows 5 requests a second, shared by the console,
-// the owner signer, the agent, the seller and other work on the same key: each
-// process stays under its share, and a 429 waits and is sent again instead of
-// failing the read.
+// A Demeter key allows 5 requests a second, shared by the console, the agent,
+// the seller, owner commands and other work on the same key: each process
+// stays under its share, and a 429 waits and is sent again instead of failing
+// the read, whether the key comes as a BLOCKFROST_URL or as DEMETER_API_KEY.
 
 const KEY = "dmtrKeyForTests";
 // /blocks/latest as a Blockfrost preprod endpoint answers it (fields trimmed).
@@ -29,10 +29,16 @@ function serve(handler: (req: IncomingMessage, res: ServerResponse) => void): Pr
 // blockfrostAt accepts only https; the local stand-in serves plain HTTP, so
 // the provider is pointed at it after the address check.
 function providerAt(endpoint: string, origin: string, perSecond: number) {
-  const provider = blockfrostAt(endpoint, KEY, perSecond);
+  return pointedAt(blockfrostAt(endpoint, KEY, perSecond), origin);
+}
+
+function pointedAt<T>(provider: T, origin: string): T {
   (provider as unknown as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL = origin;
   return provider;
 }
+
+// Blockfrost's answer when a project is over its rate.
+const overLimit = '{"status_code":429,"error":"Project Over Limit","message":"Usage is over limit."}';
 
 describe("requests to a shared Blockfrost key", () => {
   it("keeps one process's requests to its rate across every provider it makes for that endpoint", async () => {
@@ -109,6 +115,72 @@ describe("requests to a shared Blockfrost key", () => {
     expect(failure).toContain(TX_HASH);
     expect(posts).toBe(1);
   }, 15_000);
+
+  it("waits out a 429 on Demeter by key, as through a URL", async () => {
+    let seen = 0;
+    const origin = await serve((_req, res) => {
+      seen += 1;
+      if (seen === 1) return res.writeHead(429, { "retry-after": "1", "content-type": "application/json" }).end(overLimit);
+      res.end(JSON.stringify(latest));
+    });
+    const demeter = pointedAt(pacedBlockfrost(demeterUrl("preprod", KEY), 1), origin);
+    await expect(demeter.get("blocks/latest")).resolves.toEqual(latest);
+    expect(seen).toBe(2);
+  }, 15_000);
+
+  it("without a Retry-After, waits longer before each try", async () => {
+    const arrivals: number[] = [];
+    const origin = await serve((_req, res) => {
+      arrivals.push(Date.now());
+      if (arrivals.length <= 2) return res.writeHead(429, { "content-type": "application/json" }).end(overLimit);
+      res.end(JSON.stringify(latest));
+    });
+    const provider = providerAt("https://growing-wait.example-port.dmtr.host", origin, 1);
+    await expect(provider.get("blocks/latest")).resolves.toEqual(latest);
+    expect(arrivals).toHaveLength(3);
+    // About 1 s after the first 429 (the pacer's 1.1 s gap), then 2 s after the second.
+    expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(1000);
+    expect(arrivals[1] - arrivals[0]).toBeLessThan(2000);
+    expect(arrivals[2] - arrivals[1]).toBeGreaterThanOrEqual(2000);
+  }, 15_000);
+
+  it("fails the read with the 429 once six more tries are refused", async () => {
+    let seen = 0;
+    const origin = await serve((_req, res) => {
+      seen += 1;
+      res.writeHead(429, { "retry-after": "1", "content-type": "application/json" }).end(overLimit);
+    });
+    const provider = providerAt("https://always-over.example-port.dmtr.host", origin, 1);
+    await expect(provider.get("blocks/latest")).rejects.toThrow(/429/);
+    expect(seen).toBe(7);
+  }, 20_000);
+
+  it("fails at once on a Retry-After over a minute, and holds no other read for it", async () => {
+    let seen = 0;
+    const origin = await serve((_req, res) => {
+      seen += 1;
+      if (seen === 1) return res.writeHead(429, { "retry-after": "3600", "content-type": "application/json" }).end(overLimit);
+      res.end(JSON.stringify(latest));
+    });
+    const provider = providerAt("https://quota-spent.example-port.dmtr.host", origin, 1);
+    const started = Date.now();
+    await expect(provider.get("blocks/latest")).rejects.toThrow(/429/);
+    await expect(provider.get("blocks/latest")).resolves.toEqual(latest);
+    expect(seen).toBe(2);
+    // The second read waits only the pacer's 1.1 s gap.
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("asks once for an answer other than 429", async () => {
+    let seen = 0;
+    const origin = await serve((_req, res) => {
+      seen += 1;
+      res.writeHead(404, { "content-type": "application/json" }).end('{"status_code":404,"error":"Not Found","message":"The requested component has not been found."}');
+    });
+    const provider = providerAt("https://not-found.example-port.dmtr.host", origin, 1);
+    await expect(provider.get("txs/00/cbor")).rejects.toThrow(/404/);
+    expect(seen).toBe(1);
+  });
 
   it("refuses a rate that is not above 0 and at most 1 a second", () => {
     for (const bad of ["-1", "0", "Infinity", "1.5", "fast"]) expect(() => requestRate(bad, 1)).toThrow("BLOCKFROST_MAX_RPS");

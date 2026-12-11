@@ -13,7 +13,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
-import { blockfrostAt, blockfrostUrlServes, demeterUrl, httpsBaseUrl, requestRate } from "./providers.js";
+import { blockfrostAt, blockfrostUrlServes, demeterUrl, httpsBaseUrl, pacedBlockfrost, requestRate } from "./providers.js";
 import { mergeEnvSources, providerEnvFile, readEnvFile } from "./provider-env.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
@@ -105,7 +105,8 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     case "yaci":
       return config.adminUrl ? new YaciProvider(config.url, config.adminUrl) : new YaciProvider(config.url);
     case "blockfrost":
-      return new BlockfrostProvider(config.url);
+      // Demeter by key: the same key limit and pacing as a BLOCKFROST_URL.
+      return pacedBlockfrost(config.url, requestRate(process.env.BLOCKFROST_MAX_RPS, 1));
     case "blockfrost-key":
       return new BlockfrostProvider(config.projectId);
     case "blockfrost-url":

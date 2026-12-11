@@ -152,14 +152,15 @@ its `dmtr-api-key` header), or `BLOCKFROST_PROJECT_ID` alone, or leave them
 empty to use Koios's public API. The same keys can live outside the working
 copy in `~/.config/devex-hackathon/provider.env`, which the console, the CLI
 and the MCP server read after the project's own files. Each process sends a
-`BLOCKFROST_URL` endpoint at most `BLOCKFROST_MAX_RPS` requests a second
-(above 0 and at most 1; default 1) and each console page 0.5. Requests are
-spaced at 1.1 / rate seconds, so no process or page sends more than one
-request in any second. Processes and pages do not share a schedule:
-the hosted demo below sends at most 4 in any second with one open page (page,
-agent, seller, one owner action), one more for each further page, plus any
-other work on the same key. A 429 holds the process's requests until its
-Retry-After; reads are then sent again. A transaction submit is never sent
+Demeter or `BLOCKFROST_URL` endpoint at most `BLOCKFROST_MAX_RPS` requests a
+second (above 0 and at most 1; default 1) and each console page 0.5. Requests
+are spaced at 1.1 / rate seconds, so no process or page sends more than one
+request in any second. Processes and pages do not share a schedule: a console
+page, the demo agent and an owner command on one key send at most 3 in any
+second, one more for each further page or process. A 429 holds the process's
+requests until its Retry-After, or 1, 2, 4 … seconds without one; reads are
+then sent again, up to six times. A Retry-After over a minute fails the read
+at once. A transaction submit is never sent
 again: its hash is looked up once, and if the chain does not show it the
 submit is reported as unknown, naming that hash to check. The key is handed only to the console the local dev
 server serves, which also relays Koios (its public API sends no CORS header,

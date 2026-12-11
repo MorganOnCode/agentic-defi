@@ -10,6 +10,7 @@ import {
   dripSummary,
   blockfrostAt,
   blockfrostUrlServes,
+  pacedBlockfrost,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -72,7 +73,8 @@ function koiosThroughDevServer(koios: KoiosProvider): KoiosProvider {
 
 // The same order as the CLI: Demeter, then a Blockfrost URL, then Blockfrost, then Koios.
 const provider = demeterKey
-  ? new BlockfrostProvider(demeterUrl(network, demeterKey))
+  ? // The same half a request a second as a BLOCKFROST_URL page, below.
+    pacedBlockfrost(demeterUrl(network, demeterKey), 0.5)
   : useBlockfrostUrl
   ? // Half a request a second: at most one in any second from this page, and
     // the page's share of the key stays below the server processes'.

@@ -43,9 +43,21 @@ export function blockfrostAt(url: string, key: string, maxPerSecond = 1): Blockf
   return provider;
 }
 
+/**
+ * Mesh's BlockfrostProvider for Demeter by key, whose URL holds the key,
+ * paced and waiting out 429s as blockfrostAt is: the same Demeter limit
+ * applies to it.
+ */
+export function pacedBlockfrost(url: string, maxPerSecond: number): BlockfrostProvider {
+  const provider = new BlockfrostProvider(url);
+  const http = (provider as unknown as { _axiosInstance: AxiosLike })._axiosInstance;
+  paceRequests(http, http.defaults.baseURL, maxPerSecond);
+  return provider;
+}
+
 type AxiosConfig = { _retries?: number; method?: string; url?: string; data?: unknown };
 type AxiosLike = {
-  defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
+  defaults: { baseURL: string; headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
   interceptors: {
     request: { use(f: (c: AxiosConfig) => Promise<AxiosConfig>): void };
     response: {
@@ -68,6 +80,9 @@ type AxiosLike = {
 type Schedule = { turn: Promise<void>; lastSent: number; holdUntil: number };
 const schedules = new Map<string, Schedule>();
 const RETRIES_ON_429 = 6;
+// A longer Retry-After is a spent quota, not a busy second: the read fails
+// with the 429 at once, and the process's other requests are not held for it.
+const LONGEST_RETRY_AFTER_MS = 60_000;
 
 /**
  * Requests a second for one process: above 0 and at most 1. With the pacer's
@@ -113,6 +128,7 @@ function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): 
       if (err.response?.status !== 429 || !config) throw err;
       const tries = config._retries ?? 0;
       const asked = retryAfterMs(err.response.headers?.["retry-after"], Date.now());
+      if (asked !== null && asked > LONGEST_RETRY_AFTER_MS) throw err;
       schedule.holdUntil = Math.max(schedule.holdUntil, Date.now() + (asked ?? 1000 * 2 ** tries));
       if ((config.method ?? "get").toLowerCase() === "post" && String(config.url).endsWith("tx/submit")) return reconcileSubmit(http, config);
       if ((config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
