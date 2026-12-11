@@ -1,0 +1,214 @@
+{
+  "network": "preprod",
+  "protocol": {
+    "seedUtxo": {
+      "txHash": "7ebfe491358b8f55175de60b78dd6b7972722623fac658b4ace3dde850610a8b",
+      "outputIndex": 0
+    },
+    "authKeyHash": "0b22ef1ef8ebb7e3ab3a21372caa3c95c1c57856b3b9ef6781a98b0b",
+    "applyDelay": 86400000,
+    "treasury": "addr_test1qq9j9mc7lr4m0cat8gsnwt928j2ur3tc26emnmm8sx5ckz7j2sqsdnph3llu72g9ehwkg7v8pm88yfrphsq5nw6dacds4n4sr3"
+  },
+  "vaults": [
+    {
+      "name": "agent-1",
+      "agent": "0c60a8a95dc6e944c9354ab209bc30dcd1c47175093e91102d6acfe5",
+      "float": "addr_test1qqxxp29fthrwj3xfx49tyzduxrwdr3r3w5ynaygs944vlef4supk404deq32gdyun7m9vxhgcd6q27pjv62q08y0heyqw9mzvv",
+      "expiresAt": 1798166203000,
+      "budget": {
+        "policyId": "",
+        "assetName": ""
+      },
+      "interval": 86400000,
+      "maxSpend": "30000000",
+      "cosignAbove": "10000000",
+      "sellers": [
+        "addr_test1qz62v67xhcchpprcpap4ydn53ycgady20990w4hvslma4s60ltf9jz5rmvfyd953gvg6sszwwwyfx7f3jzn8p260ezrqk84mxh"
+      ],
+      "treasury": "addr_test1qq9j9mc7lr4m0cat8gsnwt928j2ur3tc26emnmm8sx5ckz7j2sqsdnph3llu72g9ehwkg7v8pm88yfrphsq5nw6dacds4n4sr3",
+      "maxTxFee": "3000000",
+      "seedUtxo": {
+        "txHash": "4c94e0d1ef2af5ed2d06946c4eb03c5a5f6879b03c1d7252b73c05216fa1bef0",
+        "outputIndex": 1
+      },
+      "owner": "3eab26d9038c7dfbb272617c78e76dadea6529e98ec8e504bba45b8b",
+      "refs": {
+        "ea1760a0cc1b9b5660b51be5926b70204d3a89ad998a5dd4363eab49": {
+          "txHash": "b026c5fe7998f3b080e434981b4c390baf1e50bf331a186f30cf21ea679af3f6",
+          "outputIndex": 0
+        },
+        "ee30adcfac015a27399bdb39b80ce8780583fc68e4589c4cb9ad54e8": {
+          "txHash": "b026c5fe7998f3b080e434981b4c390baf1e50bf331a186f30cf21ea679af3f6",
+          "outputIndex": 2
+        },
+        "d264151dc3d97a48b35d1c22eec098b55f5c1bc6076ce9c1e05c9d90": {
+          "txHash": "b026c5fe7998f3b080e434981b4c390baf1e50bf331a186f30cf21ea679af3f6",
+          "outputIndex": 3
+        }
+      },
+      "earlier": [
+        {
+          "rule": "0f4257575cc4223aee2271c7993d17899a11731f56c48c364191e30d",
+          "agent": "0c60a8a95dc6e944c9354ab209bc30dcd1c47175093e91102d6acfe5",
+          "float": "addr_test1qqxxp29fthrwj3xfx49tyzduxrwdr3r3w5ynaygs944vlef4supk404deq32gdyun7m9vxhgcd6q27pjv62q08y0heyqw9mzvv"
+        }
+      ]
+    },
+    {
+      "name": "agent-2",
+      "agent": "21672172ceba91e872c23d5ff6fc970fbd5fdb7aa3c94226966800c9",
+      "float": "addr_test1qqskwgtje6afr6rjcg74lahuju8m6h7m023ujs3xje5qpjfdqfascgs7l3xh40twlklr05t6sz0u7glpz8kwf0axjpsqpnxwut",
+      "expiresAt": 1796956248200,
+      "budget": {
+        "policyId": "",
+        "assetName": ""
+      },
+      "interval": 86400000,
+      "maxSpend": "10000000",
+      "cosignAbove": "5000000",
+      "sellers": [
+        "addr_test1qz62v67xhcchpprcpap4ydn53ycgady20990w4hvslma4s60ltf9jz5rmvfyd953gvg6sszwwwyfx7f3jzn8p260ezrqk84mxh"
+      ],
+      "treasury": "addr_test1qq9j9mc7lr4m0cat8gsnwt928j2ur3tc26emnmm8sx5ckz7j2sqsdnph3llu72g9ehwkg7v8pm88yfrphsq5nw6dacds4n4sr3",
+      "maxTxFee": "3000000",
+      "seedUtxo": {
+        "txHash": "07cdb19772d65bf5601549413341a83306432f18b8230539dc218f1a2d2ce7ce",
+        "outputIndex": 1
+      },
+      "owner": "3eab26d9038c7dfbb272617c78e76dadea6529e98ec8e504bba45b8b",
+      "refs": {
+        "3db0491e2a76f094c83b99efdc0a2bd51df0a5fd40b243718c88a9a1": {
+          "txHash": "a2dc65c35d76b5afebe392e14fa8cee3e02d4079fb09c0d633c4abbc92486cbc",
+          "outputIndex": 0
+        },
+        "c44099f0d473c291fa053194ec037a04177eb2855a26af55287c19c1": {
+          "txHash": "a2dc65c35d76b5afebe392e14fa8cee3e02d4079fb09c0d633c4abbc92486cbc",
+          "outputIndex": 1
+        },
+        "6c3c73d8c7fac8f2d3a96d7c3d8690bf43585c8b1dc32ff0b9bafa1e": {
+          "txHash": "a2dc65c35d76b5afebe392e14fa8cee3e02d4079fb09c0d633c4abbc92486cbc",
+          "outputIndex": 2
+        },
+        "57db17ada876da4336a427373ccc3372958582063962ac500852b9f8": {
+          "txHash": "a2dc65c35d76b5afebe392e14fa8cee3e02d4079fb09c0d633c4abbc92486cbc",
+          "outputIndex": 3
+        }
+      }
+    }
+  ],
+  "txs": [
+    {
+      "label": "protocol fee Settings launched",
+      "txHash": "b17a0e332157148b67247fd43ebf8ca5f87aee52812b87fe44bf1d4704d50064",
+      "at": "2026-12-11T02:22:19.688Z"
+    },
+    {
+      "label": "fleet Settings launched",
+      "txHash": "aff7ac94c99340abbac8465bc84fc4b640924f337211f28344a0a2be59b99e28",
+      "at": "2026-12-11T02:22:31.627Z"
+    },
+    {
+      "label": "fleet adds agent agent-1 (propose)",
+      "txHash": "06c359b6d7b1de6a9b688c9b605134467a8be958aa0c3febbe4fb8c3fe640f59",
+      "at": "2026-12-11T02:22:49.371Z"
+    },
+    {
+      "label": "fleet adds agent agent-1 (apply)",
+      "txHash": "4c94e0d1ef2af5ed2d06946c4eb03c5a5f6879b03c1d7252b73c05216fa1bef0",
+      "at": "2026-12-11T02:24:41.225Z"
+    },
+    {
+      "label": "vault agent-1 created",
+      "txHash": "72f6fa05b10c0aea84fae1afdeca3f97cc9801321c81281123b85718088da8cd",
+      "at": "2026-12-11T02:25:46.380Z"
+    },
+    {
+      "label": "vault agent-1 reference scripts",
+      "txHash": "b026c5fe7998f3b080e434981b4c390baf1e50bf331a186f30cf21ea679af3f6",
+      "at": "2026-12-11T02:26:26.867Z"
+    },
+    {
+      "label": "fleet adds agent agent-2 (propose)",
+      "txHash": "c6a13b52a38c364e2b642d941a38c269c28db4f27c2ded504557e8bd65d5c36d",
+      "at": "2026-12-11T02:26:35.475Z"
+    },
+    {
+      "label": "fleet adds agent agent-2 (apply)",
+      "txHash": "07cdb19772d65bf5601549413341a83306432f18b8230539dc218f1a2d2ce7ce",
+      "at": "2026-12-11T02:28:42.063Z"
+    },
+    {
+      "label": "vault agent-2 created",
+      "txHash": "55cdbc16023ed1a3314005362870944200f9e840e0440e397e4c33c996bbcfdf",
+      "at": "2026-12-11T02:28:49.897Z"
+    },
+    {
+      "label": "vault agent-2 reference scripts",
+      "txHash": "a2dc65c35d76b5afebe392e14fa8cee3e02d4079fb09c0d633c4abbc92486cbc",
+      "at": "2026-12-11T02:29:46.604Z"
+    },
+    {
+      "label": "agent agent-1 refill 10 ADA",
+      "txHash": "c66321ce621dc33325539d0e48e5c2f617f7c40807ac10b0a7f4a57bdca3907f",
+      "at": "2026-12-11T02:30:03.689Z"
+    },
+    {
+      "label": "owner co-signed refill 86d47b7932894a3ea6a242368f4df82c4e0bb629616fccc96e63a98dec564374",
+      "txHash": "86d47b7932894a3ea6a242368f4df82c4e0bb629616fccc96e63a98dec564374",
+      "at": "2026-12-11T02:31:55.584Z"
+    },
+    {
+      "label": "vault agent-1 limits changed",
+      "txHash": "1dfb0c1573d631e8784be4d55e1e9bd986a1628986f2cbe767362bc92cb42db2",
+      "at": "2026-12-11T02:37:22.882Z"
+    },
+    {
+      "label": "fleet frozen (propose)",
+      "txHash": "c3c6a1b6a24c1a9d383c9772a711595a67a99a908261349c3988e64705ec812e",
+      "at": "2026-12-11T02:37:40.785Z"
+    },
+    {
+      "label": "fleet frozen (apply)",
+      "txHash": "1ee06d79f179a73d783ce0887c0d8f813b1bf79078341d66d78a1bbaaec86f6a",
+      "at": "2026-12-11T02:38:53.162Z"
+    },
+    {
+      "label": "fleet unfrozen (propose)",
+      "txHash": "e43b3802ea10256b1dc0da76917a38d521238a0e2b313500bc9971028171b1ee",
+      "at": "2026-12-11T02:39:09.059Z"
+    },
+    {
+      "label": "fleet unfrozen (apply)",
+      "txHash": "b008dd37dc21bf41abe4924c1a6cf0fbdc11dd484025c1219bd4c45aff96ea2f",
+      "at": "2026-12-11T02:41:16.339Z"
+    },
+    {
+      "label": "vault agent-2 closed by the owner",
+      "txHash": "4a31fb905f131a5f30afc3eb0c226a28f85bcb0b5837db3748294ecaaa198c6f",
+      "at": "2026-12-11T02:42:08.074Z"
+    },
+    {
+      "label": "drip forwarder for agent-1 registered (c2405082c4fd779b6283893e7bf68509a94b508e314d732f2d23c30d)",
+      "txHash": "feea8ab4aae4f267c192463800f5483a6f41c97f02d2a7f9c3bc8dbe0c56ec8d",
+      "at": "2026-12-11T03:07:36.728Z"
+    },
+    {
+      "label": "drip of 3 ADA into agent-1 until 2026-12-12T03:07:36.000Z",
+      "txHash": "372974458191dcce5a9de5c934e1739e172d2e4bce40baf14501836d410ebe5c",
+      "at": "2026-12-11T03:08:37.165Z"
+    },
+    {
+      "label": "drip of 3 ADA into agent-1 until 2026-12-14T03:08:37.000Z",
+      "txHash": "21d9fef5782ac9d464cef10b8113384ff5adb4ab2b89f102d5ddeca760b6dbe6",
+      "at": "2026-12-11T03:09:05.906Z"
+    }
+  ],
+  "fleet": {
+    "seedUtxo": {
+      "txHash": "7ebfe491358b8f55175de60b78dd6b7972722623fac658b4ace3dde850610a8b",
+      "outputIndex": 1
+    },
+    "authKeyHash": "3eab26d9038c7dfbb272617c78e76dadea6529e98ec8e504bba45b8b",
+    "applyDelay": 0
+  }
+}
