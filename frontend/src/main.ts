@@ -9,7 +9,12 @@ import {
   Drip,
   dripSummary,
   DustLink,
-  mappingUtxos,
+  dustAddressText,
+  dustKeyBytes,
+  formatNight,
+  type MappingSnapshot,
+  readMappingSnapshot,
+  refOf,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -36,6 +41,7 @@ import {
   verifyPending,
 } from "agentic-defi-off-chain";
 
+import { formatDust, installedMidnightWallets, type MidnightReading, readMidnightWallet } from "./midnight";
 import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPartial } from "./wallet";
 
 // The treasury console: what each agent may still spend and what it could lose,
@@ -105,6 +111,8 @@ function h(tag: string, attrs: Record<string, string> = {}, ...children: (Node |
 }
 
 let wallet: ConnectedWallet | null = null;
+/** The opt-in Midnight wallet's DUST reading, taken when the operator connects it. */
+let midnight: MidnightReading | null = null;
 const status = h("p", { class: "status", role: "status" });
 const say = (text: string) => (status.textContent = text);
 
@@ -136,7 +144,7 @@ async function agentCard(
   now: number,
   history: VaultHistory,
   vesting: Promise<UTxO[]>,
-  mapping: Promise<UTxO[]>,
+  mapping: Promise<MappingSnapshot>,
 ): Promise<HTMLElement> {
   const spends = history.spends;
   const vault = new Vault(input, v, contextOf(d));
@@ -200,37 +208,68 @@ async function agentCard(
 }
 
 /**
- * The vault's Midnight DUST link, read from Cardano: the NIGHT its address
- * holds and the DUST address a mapping entry names. Whether DUST is being
- * generated is Midnight's to say and shows in the agent's Midnight wallet.
- * Filled in on its own, so it never holds up the rest of the card.
+ * The vault's Midnight DUST link, read from Cardano: the DUST address a
+ * mapping entry names (or a conflict of several), the NIGHT its address holds
+ * and whether each NIGHT output was created under the current link. With a
+ * Midnight wallet connected whose DUST address is the linked one, its DUST
+ * balance and cap as the wallet reports them. Filled in on its own, so it
+ * never holds up the rest of the card.
  */
-function dustSection(vault: Vault, mapping: Promise<UTxO[]>): HTMLElement {
+function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLElement {
   const title = "Midnight DUST link";
   const box = h("div", { class: "dust" }, h("h4", {}, title), h("p", { class: "muted" }, "Reading the link…"));
   void (async () => {
     try {
       const link = new DustLink(input, vault);
       const s = await link.status(await mapping);
-      const linked = s.linked;
+      const rows: HTMLElement[] = [h("dt", {}, "Linked to")];
+      if (s.linked.length === 0) {
+        rows.push(h("dd", { class: "muted" }, "no DUST address (just dust-link in off-chain/)"));
+      } else if (s.linked.length === 1) {
+        rows.push(h("dd", { class: "mono" }, dustAddressText(s.linked[0]!.dustAddress)));
+      } else {
+        rows.push(
+          h(
+            "dd",
+            { class: "bad" },
+            `${s.linked.length} entries, which Midnight ignores as ambiguous: remove all but one (just dust-remove ${vault.deployment.name} <txHash#index>): ` +
+              s.linked.map((e) => `${refOf(e)} → ${dustAddressText(e.dustAddress)}`).join("; "),
+          ),
+        );
+      }
+      rows.push(
+        h("dt", {}, "NIGHT held"),
+        h("dd", {}, s.stars === 0n ? "none" : `${formatNight(s.stars)} in ${s.night.length} output${s.night.length === 1 ? "" : "s"}`),
+      );
+      if (s.night.length > 0) {
+        rows.push(h("dt", {}, "Generation"));
+        if (s.linked.length === 1) {
+          rows.push(
+            s.pending === 0
+              ? h("dd", {}, "every NIGHT output was created under this link")
+              : h("dd", { class: "bad" }, `${s.pending} output${s.pending === 1 ? "" : "s"} made before this link still generate for an earlier address (or none): just dust-rotate ${vault.deployment.name}`),
+          );
+        } else {
+          rows.push(h("dd", { class: "muted" }, "NIGHT made under an earlier link generates for it until taken back (just dust-take)"));
+        }
+      }
+      rows.push(h("dt", {}, "NIGHT address"), h("dd", { class: "mono" }, s.nightAddress));
+      if (s.linked.length === 1 && midnight) {
+        const mine = dustKeyBytesOrNull(midnight.dustAddress) === s.linked[0]!.dustAddress;
+        rows.push(
+          h("dt", {}, "Agent's DUST"),
+          mine
+            ? h("dd", { class: "strong" }, `${formatDust(midnight.balance)} of a ${formatDust(midnight.cap)} cap (${midnight.name}, read in this browser)`)
+            : h("dd", { class: "muted" }, `the connected Midnight wallet is not this link's address`),
+        );
+      }
       box.replaceChildren(
         h("h4", {}, title),
-        h(
-          "dl",
-          {},
-          h("dt", {}, "Linked to"),
-          linked.length === 0
-            ? h("dd", { class: "muted" }, "no DUST address (just dust-link in off-chain/)")
-            : h("dd", { class: "mono" }, linked.map((e) => short(e.dustAddress)).join(", ")),
-          h("dt", {}, "NIGHT held"),
-          h("dd", {}, s.night === 0n ? "none" : `${s.night} test cNIGHT in ${s.nightOutputs} output${s.nightOutputs === 1 ? "" : "s"}`),
-          h("dt", {}, "NIGHT address"),
-          h("dd", { class: "mono" }, short(s.nightAddress)),
-        ),
+        h("dl", {}, ...rows),
         h(
           "p",
           { class: "muted" },
-          "Whether Midnight credits DUST to this link is Midnight's to decide and shows in the agent's Midnight wallet. DUST pays Midnight fees only; Cardano fees stay in ADA. Only the owner links, moves or removes the link.",
+          "Whether Midnight credits DUST to this link is Midnight's to decide; connect the agent's Midnight wallet to read its DUST. DUST pays Midnight fees only; Cardano fees stay in ADA. Only the owner links, moves or removes the link.",
         ),
       );
     } catch (err) {
@@ -238,6 +277,14 @@ function dustSection(vault: Vault, mapping: Promise<UTxO[]>): HTMLElement {
     }
   })();
   return box;
+}
+
+function dustKeyBytesOrNull(address: string): string | null {
+  try {
+    return dustKeyBytes(address);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -472,6 +519,33 @@ function walletBar(): HTMLElement {
   return bar;
 }
 
+/** The opt-in Midnight wallet: read only its DUST address and balance, to show beside its vault's link. */
+function midnightBar(): HTMLElement {
+  const bar = h("div", { class: "wallet" });
+  if (midnight) {
+    bar.append(`Midnight wallet: ${midnight.name}, DUST ${formatDust(midnight.balance)} of a ${formatDust(midnight.cap)} cap, read in this browser`);
+    return bar;
+  }
+  const names = installedMidnightWallets();
+  if (names.length === 0) {
+    bar.append(h("span", { class: "muted" }, "Optional: a Midnight wallet (DApp connector) shows the agent's DUST beside its link."));
+    return bar;
+  }
+  for (const name of names) {
+    const b = h("button", { type: "button" }, `Read DUST from Midnight wallet ${name}`);
+    b.addEventListener("click", async () => {
+      try {
+        midnight = await readMidnightWallet(name);
+        await render();
+      } catch (err) {
+        say(`Could not read the Midnight wallet: ${(err as Error).message}`);
+      }
+    });
+    bar.append(b);
+  }
+  return bar;
+}
+
 async function render(): Promise<void> {
   const app = document.getElementById("app")!;
   const res = await fetch("/api/deployment");
@@ -490,8 +564,10 @@ async function render(): Promise<void> {
   // card's drip panel and awaited by none of the panels above.
   const vesting = vestingUtxos(input, network === "mainnet" ? 1 : 0);
   vesting.catch(() => {});
-  // Likewise one read of Midnight's mapping address for every card's DUST link.
-  const mapping = mappingUtxos(input, network === "mainnet" ? 1 : 0);
+  // Likewise one read of Midnight's mapping address, decoded once, for every
+  // card's DUST link. The link runs on preprod only: elsewhere nothing is read.
+  const mapping: Promise<MappingSnapshot> =
+    network === "preprod" ? readMappingSnapshot(input) : Promise.reject(new Error(`the DUST link runs on preprod only, not ${network}`));
   mapping.catch(() => {});
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
@@ -507,6 +583,7 @@ async function render(): Promise<void> {
       h("p", { class: "tag" }, "Give the agent a budget, not the treasury."),
       h("p", { class: "muted" }, `${network} via ${providerName}; chain time ${when(now)}`),
       walletBar(),
+      midnightBar(),
       status,
     ),
     h("div", { class: "grid top" }, fleet, fees, pending),
