@@ -1,7 +1,6 @@
 import {
   applyCborEncoding,
   applyParamsToScript,
-  type Asset,
   type BuiltTx,
   deserializeDatum,
   guard,
@@ -82,6 +81,25 @@ export function assertDustAddress(hex: string): void {
   }
 }
 
+/**
+ * Test cNIGHT on Cardano preprod, the NIGHT this link counts: Midnight's test
+ * mint policy named in its preprod chain spec, with an empty asset name.
+ */
+export const PREPROD_NIGHT_UNIT = "d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1";
+
+/**
+ * The most outputs at the NIGHT address one transaction spends. Each is a
+ * script input, so a transaction spending all of them could outgrow the
+ * ledger's size or execution limits; taking NIGHT back is repeated instead.
+ */
+export const MAX_NIGHT_INPUTS = 10;
+
+/** Every output at a mapping validator: read once and shared by every vault's link. */
+export async function mappingUtxos(input: ChainInput, networkId: 0 | 1, mapping = midnightMappingScript()): Promise<UTxO[]> {
+  const address = serializeAddressObj(scriptAddress(resolveScriptHash(mapping.code, mapping.version)), networkId);
+  return input.provider.fetchAddressUTxOs(address);
+}
+
 /** Overrides that build what the client would refuse, for the devnet attack tests. */
 export type DustLinkOverrides = {
   /** The key that signs in place of the owner. */
@@ -92,14 +110,48 @@ export type DustLinkOverrides = {
   withoutVault?: boolean;
   /** How many entries naming the link to create (one carries the auth token). */
   entries?: number;
+  /** Leave the NIGHT where it is, so only the link's withdraw-0 judges the transaction. */
+  noRotation?: boolean;
+  /** Spend at most this many NIGHT-address outputs (default MAX_NIGHT_INPUTS). */
+  maxInputs?: number;
+};
+
+export type DustLinkOptions = {
+  /** Midnight's mapping validator; its test-network build by default. */
+  mapping?: PlutusScript;
+  /** The NIGHT unit (policy id + asset name); preprod's test cNIGHT by default. A devnet passes its stand-in. */
+  nightUnit?: string;
+};
+
+/** What a vault's link holds and names now. */
+export type DustLinkStatus = {
+  nightAddress: string;
+  /** NIGHT held at the NIGHT address, and in how many outputs. */
+  night: bigint;
+  nightOutputs: number;
+  /** Outputs there holding no NIGHT: the owner's to take back, never counted. */
+  otherOutputs: number;
+  /** Entries with the mapping's auth token: the link Midnight reads. */
+  linked: DustEntry[];
+  /** Entries naming the link without the token, which Midnight ignores. */
+  stray: DustEntry[];
 };
 
 export class DustLink {
+  readonly mapping: PlutusScript;
+  readonly nightUnit: string;
+
   constructor(
     readonly input: ChainInput,
     readonly vault: Vault,
-    readonly mapping: PlutusScript = midnightMappingScript(),
-  ) {}
+    options: DustLinkOptions = {},
+  ) {
+    // The mapping bytecode here is Midnight's test-network build; its
+    // mainnet validator is another script, with another address.
+    if (vault.networkId !== 0) throw new Error("The DUST link runs on Cardano test networks only: Midnight's mainnet mapping validator is a different script");
+    this.mapping = options.mapping ?? midnightMappingScript();
+    this.nightUnit = options.nightUnit ?? PREPROD_NIGHT_UNIT;
+  }
 
   /** DustLink { owner, vault, vault_token_name, fleet_settings_policy, fleet_settings_token, mapping }. */
   get script(): PlutusScript {
@@ -156,25 +208,42 @@ export class DustLink {
     );
   }
 
-  /** Send NIGHT (or any asset) to the vault's NIGHT address. Anyone may. */
-  async depositNight(payer: TxWallet, assets: Asset[]): Promise<BuiltTx> {
-    return this.builder().build([output({ address: this.nightAddress, value: assets })], { payer });
+  /** Send `quantity` NIGHT to the vault's NIGHT address. Anyone may. */
+  async depositNight(payer: TxWallet, quantity: bigint): Promise<BuiltTx> {
+    if (quantity <= 0n) throw new Error("Send a positive amount of NIGHT");
+    return this.builder().build(
+      [output({ address: this.nightAddress, value: [{ unit: this.nightUnit, quantity: quantity.toString() }] })],
+      { payer },
+    );
   }
 
-  /** The outputs at the NIGHT address this client can move: no datum, or an inline one. */
-  async nightUtxos(): Promise<UTxO[]> {
+  private nightOf(u: UTxO): bigint {
+    return BigInt(u.output.amount.find((a) => a.unit === this.nightUnit)?.quantity ?? "0");
+  }
+
+  /**
+   * The outputs at the NIGHT address this client can spend (no datum, or an
+   * inline one), those holding the most NIGHT first.
+   */
+  async spendable(): Promise<UTxO[]> {
     const all = await this.input.provider.fetchAddressUTxOs(this.nightAddress);
     return all
       .filter((u) => u.output.dataHash === undefined || u.output.plutusData !== undefined)
-      .map((u) => ({ ...u, output: { ...u.output, dataHash: undefined } }));
+      .map((u) => ({ ...u, output: { ...u.output, dataHash: undefined } }))
+      .sort((a, b) => (this.nightOf(b) > this.nightOf(a) ? 1 : this.nightOf(b) < this.nightOf(a) ? -1 : 0));
   }
 
-  /** The entries at the mapping validator naming this link. */
-  async entries(): Promise<DustEntry[]> {
+  /** The spendable outputs holding NIGHT. */
+  async nightUtxos(): Promise<UTxO[]> {
+    return (await this.spendable()).filter((u) => this.nightOf(u) > 0n);
+  }
+
+  /** The entries at the mapping validator naming this link; pass `utxos` to reuse one read of its address. */
+  async entries(utxos?: UTxO[]): Promise<DustEntry[]> {
     const token = this.mappingHash;
     const hash = this.hash;
     const found: DustEntry[] = [];
-    for (const u of await this.input.provider.fetchAddressUTxOs(this.mappingAddress)) {
+    for (const u of utxos ?? (await this.input.provider.fetchAddressUTxOs(this.mappingAddress))) {
       const d = u.output.plutusData ? decodeMappingDatum(u.output.plutusData) : null;
       if (d?.script !== hash) continue;
       found.push({
@@ -188,25 +257,42 @@ export class DustLink {
     return found;
   }
 
-  /** What the link holds and names now. */
-  async status(): Promise<{ nightAddress: string; held: Asset[]; entries: DustEntry[] }> {
-    const held = new Map<string, bigint>();
+  /** The entries Midnight reads: those holding the mapping's auth token. Every decision goes by these. */
+  async linked(utxos?: UTxO[]): Promise<DustEntry[]> {
+    return (await this.entries(utxos)).filter((e) => e.authentic);
+  }
+
+  /** What the link holds and names now; pass `mapping` to reuse one read of the mapping address. */
+  async status(mapping?: UTxO[]): Promise<DustLinkStatus> {
+    let night = 0n;
+    let nightOutputs = 0;
+    let otherOutputs = 0;
     for (const u of await this.input.provider.fetchAddressUTxOs(this.nightAddress)) {
-      for (const a of u.output.amount) held.set(a.unit, (held.get(a.unit) ?? 0n) + BigInt(a.quantity));
+      const q = this.nightOf(u);
+      night += q;
+      if (q > 0n) nightOutputs++;
+      else otherOutputs++;
     }
+    const entries = await this.entries(mapping);
     return {
       nightAddress: this.nightAddress,
-      held: [...held].map(([unit, q]) => ({ unit, quantity: q.toString() })),
-      entries: await this.entries(),
+      night,
+      nightOutputs,
+      otherOutputs,
+      linked: entries.filter((e) => e.authentic),
+      stray: entries.filter((e) => !e.authentic),
     };
   }
 
   /**
-   * Spend every NIGHT output and put it back in one. Midnight's dApp moves all
-   * the registering wallet's NIGHT in each registration change; the same is
-   * done here, under the link's own spend rule.
+   * Spend up to MAX_NIGHT_INPUTS NIGHT outputs, the largest first, and put
+   * them back in one. Midnight's dApp moves the registering wallet's NIGHT in
+   * each registration change; the same is done here, under the link's own
+   * spend rule, and repeated changes gather the NIGHT into fewer outputs.
    */
-  private rotate(night: UTxO[]) {
+  private async rotate(o: DustLinkOverrides) {
+    if (o.noRotation) return [];
+    const night = (await this.nightUtxos()).slice(0, o.maxInputs ?? MAX_NIGHT_INPUTS);
     if (night.length === 0) return [];
     const total = new Map<string, bigint>();
     for (const u of night) {
@@ -247,15 +333,14 @@ export class DustLink {
 
   /**
    * Link the vault's NIGHT to `dustAddress`, the agent's Midnight DUST address
-   * (hex): mint the mapping's auth token and lock the entry. Owner
-   * only, with the fleet running and the vault on chain.
+   * (hex): mint the mapping's auth token and lock the entry. Owner only, with
+   * the fleet running and the vault on chain.
    */
   async link(ownerWallet: TxWallet, dustAddress: string, o: DustLinkOverrides = {}): Promise<BuiltTx> {
     assertDustAddress(dustAddress);
-    const night = await this.nightUtxos();
     if (!o.unchecked) {
-      if ((await this.entries()).length > 0) throw new Error("This vault's DUST is already linked: move or remove the link instead");
-      if (night.length === 0) throw new Error(`No NIGHT at ${this.nightAddress}: send it there first`);
+      if ((await this.linked()).length > 0) throw new Error("This vault's DUST is already linked: move or remove the link instead");
+      if ((await this.nightUtxos()).length === 0) throw new Error(`No NIGHT (${this.nightUnit}) at ${this.nightAddress}: send it there first`);
     }
     const extra = Math.max((o.entries ?? 1) - 1, 0);
     return this.builder().build(
@@ -267,14 +352,14 @@ export class DustLink {
         this.withdrawPart(),
         guard.pubKey({ keyHash: o.signer ?? this.vault.deployment.owner }),
         await this.guards(o),
-        this.rotate(night),
+        await this.rotate(o),
       ],
       { payer: ownerWallet },
     );
   }
 
   private async onlyEntry(): Promise<DustEntry> {
-    const entries = (await this.entries()).filter((e) => e.authentic);
+    const entries = await this.linked();
     if (entries.length !== 1) throw new Error(`Expected one linked entry for this vault, found ${entries.length}`);
     return entries[0]!;
   }
@@ -298,13 +383,17 @@ export class DustLink {
         this.withdrawPart(),
         guard.pubKey({ keyHash: o.signer ?? this.vault.deployment.owner }),
         await this.guards(o),
-        this.rotate(await this.nightUtxos()),
+        await this.rotate(o),
       ],
       { payer: ownerWallet },
     );
   }
 
-  /** Remove the link: spend the entry and burn its token. Owner only; allowed while the fleet is frozen. */
+  /**
+   * Remove the link: spend the entry and burn its token. Owner only; allowed
+   * while the fleet is frozen. It moves no NIGHT, so its size never depends
+   * on how many outputs the NIGHT address holds.
+   */
   async remove(ownerWallet: TxWallet, o: DustLinkOverrides = {}): Promise<BuiltTx> {
     const entry = await this.onlyEntry();
     return this.builder().build(
@@ -313,23 +402,28 @@ export class DustLink {
         mint.plutus({ script: this.mapping, redeemer: { data: mConStr1([]) }, assets: { "": -1n } }),
         this.withdrawPart(),
         guard.pubKey({ keyHash: o.signer ?? this.vault.deployment.owner }),
-        this.rotate(await this.nightUtxos()),
       ],
       { payer: ownerWallet },
     );
   }
 
-  /** Take all the NIGHT back to the payer's change. Owner only, frozen or not. */
-  async takeNight(ownerWallet: TxWallet, o: DustLinkOverrides = {}): Promise<BuiltTx> {
-    const night = await this.nightUtxos();
-    if (night.length === 0) throw new Error(`No NIGHT at ${this.nightAddress}`);
-    return this.builder().build(
+  /**
+   * Take back up to MAX_NIGHT_INPUTS outputs from the NIGHT address, NIGHT
+   * first, to the payer's change. Owner only, frozen or not, and with the
+   * vault closed. Repeat while `left` is above 0.
+   */
+  async takeNight(ownerWallet: TxWallet, o: DustLinkOverrides = {}): Promise<{ built: BuiltTx; taken: number; left: number }> {
+    const all = await this.spendable();
+    if (all.length === 0) throw new Error(`Nothing to take back at ${this.nightAddress}`);
+    const take = all.slice(0, o.maxInputs ?? MAX_NIGHT_INPUTS);
+    const built = await this.builder().build(
       [
-        night.map((u) => spend.plutus({ utxo: u, script: this.script, redeemer: { data: mConStr0([]) } })),
+        take.map((u) => spend.plutus({ utxo: u, script: this.script, redeemer: { data: mConStr0([]) } })),
         guard.pubKey({ keyHash: o.signer ?? this.vault.deployment.owner }),
       ],
       { payer: ownerWallet },
     );
+    return { built, taken: take.length, left: all.length - take.length };
   }
 }
 

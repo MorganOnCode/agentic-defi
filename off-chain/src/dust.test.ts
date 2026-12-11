@@ -2,10 +2,14 @@
 // "Midnight DUST link"): the link targets Midnight's real preprod validator,
 // and it counts only entries naming a Script credential, never a key one.
 
-import { mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
+import { readFileSync } from "node:fs";
+
+import { type IFetcher, mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { assertDustAddress, decodeMappingDatum, midnightMappingScript } from "./dust.js";
+import { contextOf, parseDeployment } from "./deployment.js";
+import { assertDustAddress, decodeMappingDatum, DustLink, midnightMappingScript } from "./dust.js";
+import { Vault } from "./vault.js";
 
 // Read from Cardano preprod at Midnight's mapping validator: a registration
 // made with Midnight's own dApp, which names a stake key, and the 33-byte
@@ -30,6 +34,18 @@ describe("Midnight DUST link", () => {
     const script = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
     const cbor = serializeData(mConStr0([mConStr1([script]), PREPROD_DUST_ADDRESS]));
     expect(decodeMappingDatum(cbor)).toEqual({ script, dustAddress: PREPROD_DUST_ADDRESS });
+  });
+
+  it("refuses mainnet, where Midnight's mapping validator is another script", () => {
+    // The vaults this project deployed on preprod, read as if on mainnet.
+    const d = parseDeployment(readFileSync(new URL("../../deployments/preprod.json", import.meta.url), "utf-8"));
+    const provider = {} as IFetcher;
+    const vault = (network: "mainnet" | "preprod") =>
+      new Vault({ provider: provider as never, network }, d.vaults[0]!, contextOf(d));
+    expect(() => new DustLink({ provider: provider as never, network: "mainnet" }, vault("mainnet"))).toThrow(/test networks only/);
+    expect(new DustLink({ provider: provider as never, network: "preprod" }, vault("preprod")).mappingAddress).toBe(
+      "addr_test1wplxjzranravtp574s2wz00md7vz9rzpucu252je68u9a8qzjheng",
+    );
   });
 
   it("accepts the DUST address lengths preprod entries hold, and nothing else", () => {

@@ -120,14 +120,15 @@ drip-crank name: _ready
 drip-status name: _ready
     npx tsx src/cli.ts drip-status {{name}}
 
-# The Midnight DUST link: register a vault's link once, send it NIGHT, link
-# the NIGHT to the agent's DUST address (hex), move or remove the link, take
-# the NIGHT back, and show what it holds and names.
+# The Midnight DUST link (Cardano test networks): register a vault's link
+# once, send it test cNIGHT, link the NIGHT to the agent's DUST address (hex),
+# move or remove the link, take the NIGHT back (a bounded number of outputs
+# per run), and show what it holds and names.
 dust-init name: _ready
     npx tsx src/cli.ts dust-init {{name}}
 
-dust-night name unit quantity: _ready
-    npx tsx src/cli.ts dust-night {{name}} {{unit}} {{quantity}}
+dust-night name quantity: _ready
+    npx tsx src/cli.ts dust-night {{name}} {{quantity}}
 
 dust-link name dust: _ready
     npx tsx src/cli.ts dust-link {{name}} {{dust}}

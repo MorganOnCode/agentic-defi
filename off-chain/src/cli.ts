@@ -519,12 +519,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     logTx(d, `DUST link for ${name} registered (${link.hash}); its NIGHT address is ${link.nightAddress}`, await send(c, await link.register(await ownerWallet(c))));
   },
 
-  /** dust-night <name> <unit> <quantity>: the owner sends NIGHT (policy id + asset name, hex) to the vault's NIGHT address. */
-  async "dust-night"(c, [name, unit, quantity]) {
-    if (!name || !unit || !quantity) throw new Error("usage: dust-night <name> <unit> <quantity>");
+  /** dust-night <name> <quantity>: the owner sends test cNIGHT to the vault's NIGHT address. */
+  async "dust-night"(c, [name, quantity]) {
+    if (!name || !quantity || !/^[0-9]+$/.test(quantity)) throw new Error("usage: dust-night <name> <quantity>");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `${quantity} of ${unit} sent to ${name}'s NIGHT address`, await send(c, await link.depositNight(await ownerWallet(c), [{ unit, quantity }])));
+    logTx(d, `${quantity} NIGHT (${link.nightUnit}) sent to ${name}'s NIGHT address`, await send(c, await link.depositNight(await ownerWallet(c), BigInt(quantity))));
   },
 
   /** dust-link <name> <dustAddressHex>: link the vault's NIGHT to the agent's Midnight DUST address. */
@@ -551,12 +551,14 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     logTx(d, `${name}'s DUST link removed`, await send(c, await link.remove(await ownerWallet(c))));
   },
 
-  /** dust-take <name>: the owner takes all the NIGHT back. */
+  /** dust-take <name>: the owner takes NIGHT back, a bounded number of outputs per run. */
   async "dust-take"(c, [name]) {
     if (!name) throw new Error("usage: dust-take <name>");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `NIGHT taken back from ${name}'s NIGHT address`, await send(c, await link.takeNight(await ownerWallet(c))));
+    const { built, taken, left } = await link.takeNight(await ownerWallet(c));
+    logTx(d, `${taken} output(s) taken back from ${name}'s NIGHT address`, await send(c, built));
+    if (left > 0) console.log(`${left} more output(s) there: run dust-take again`);
   },
 
   /** dust-status <name>: the NIGHT the link holds and the entries naming it. */
@@ -565,10 +567,11 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const link = new DustLink(c.input, vaultOf(c, record(c), name));
     const s = await link.status();
     console.log(`DUST link ${link.hash}\nNIGHT address: ${s.nightAddress}`);
-    console.log(s.held.length === 0 ? "  holds nothing" : s.held.map((a) => `  ${a.quantity} ${a.unit}`).join("\n"));
-    if (s.entries.length === 0) console.log("Not linked: no mapping entry names this link.");
-    for (const e of s.entries) {
-      console.log(`Linked to DUST address ${e.dustAddress} (${e.utxo.input.txHash}#${e.utxo.input.outputIndex})${e.authentic ? "" : ": no auth token, so Midnight ignores it"}`);
+    console.log(`  ${s.night} NIGHT (${link.nightUnit}) in ${s.nightOutputs} output(s)${s.otherOutputs > 0 ? `; ${s.otherOutputs} other output(s) without NIGHT` : ""}`);
+    if (s.linked.length === 0) console.log("Not linked: no entry with the mapping's auth token names this link.");
+    for (const e of s.linked) console.log(`Linked to DUST address ${e.dustAddress} (${e.utxo.input.txHash}#${e.utxo.input.outputIndex})`);
+    for (const e of s.stray) {
+      console.log(`  Also names it, without the auth token, so Midnight ignores it: ${e.utxo.input.txHash}#${e.utxo.input.outputIndex}`);
     }
   },
 
