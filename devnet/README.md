@@ -13,7 +13,7 @@ It is a development/testing tool, never deployed, which is why it fills the
 
 | Command | What it does |
 |---|---|
-| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. It fails without starting one if something already answers on the devnet's ports (8080 or 10000), such as a devnet from `just dev`: stop that first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
+| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. It fails without starting one if something already listens on the devnet's ports (8080 or 10000), such as a devnet from `just dev`: stop that first. It talks to the devnet only once it has checked, with `lsof`, that its own devnet serves those ports. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
 | `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
 | `just clean` | Stop any devnet this checkout's `just dev` or `just test` started and left running (never any other) and clear the connection details from `../.env`. If it cannot confirm a running devnet is one of these, it leaves it alone and fails. |
 | `just build` | No-op (a devnet has nothing to build). |
@@ -52,6 +52,10 @@ local endpoint.
 ```bash
 npm install -g @bloxbean/yaci-devkit
 ```
+
+`just test` also needs `lsof`, which macOS includes; on Debian or Ubuntu,
+`sudo apt-get install lsof`. Without it, the test stops before starting a
+devnet and says so.
 
 Prefer the Docker distribution? It runs the devnet in containers, which
 `just dev` does not start and `just clean` cannot stop. From `devnet/`, publish

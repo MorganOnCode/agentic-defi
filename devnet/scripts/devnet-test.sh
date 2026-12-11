@@ -20,7 +20,10 @@
 # contract). Yaci DevKit supports Linux x64 and macOS arm64 (not Windows).
 set -eu
 
-API_URL="http://localhost:8080/api/v1/"
+# 127.0.0.1, not localhost: scripts/devnet-owner.mjs checks who serves this
+# exact address before anything is sent to it.
+API_URL="http://127.0.0.1:8080/api/v1/"
+ADMIN_URL="http://127.0.0.1:10000"
 LOG=".yaci-devnet.log"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
@@ -62,7 +65,9 @@ stop_devnet() {
   if [ -e "$rec" ]; then
     r=0
     sh scripts/devnet-stop.sh "$LAUNCH_ID" || r=$?
-    rm -f "$rec.cancel"
+    # Keep $rec.cancel unless stopped: a launch paused before its own check
+    # still refuses.
+    [ "$r" -ne 0 ] || rm -f "$rec.cancel"
     return "$r"
   fi
   if [ -e "$rec.refused" ]; then
@@ -97,14 +102,16 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
-# Never test against a devnet this test did not start: nothing may answer on
-# the devnet's API or admin port before the launch.
-if ! node -e "
-const urls = ['${API_URL}blocks/latest', 'http://localhost:10000/local-cluster/api/admin/devnet/tip'];
-Promise.all(urls.map((u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then(() => u, () => null)))
-  .then((answered) => process.exit(answered.some(Boolean) ? 1 : 0));
-"; then
-  echo "✗ Something already answers on the devnet's ports (8080 or 10000); not testing against a devnet this test did not start."
+if ! command -v lsof >/dev/null 2>&1; then
+  echo "✗ lsof is not installed; it checks that only this test's devnet serves ports 8080 and 10000."
+  echo "  Install it (Debian/Ubuntu: sudo apt-get install lsof; macOS has it)."
+  exit 1
+fi
+
+# Never test against a devnet this test did not start: nothing may listen on
+# the devnet's API or admin port before the launch (checked without HTTP).
+if ! node scripts/devnet-owner.mjs --free; then
+  echo "✗ Something already listens on the devnet's ports (8080 or 10000); not testing against a devnet this test did not start."
   exit 1
 fi
 
@@ -134,70 +141,37 @@ until [ -e ".devnet-launches/$LAUNCH_ID" ]; do
   sleep 1
   waited=$((waited + 1))
 done
-LAUNCH_PGID="$(head -n 1 ".devnet-launches/$LAUNCH_ID")" || LAUNCH_PGID=""
+LAUNCH_PGID="$(sed -n 1p ".devnet-launches/$LAUNCH_ID")" || LAUNCH_PGID=""
+LAUNCH_STARTED="$(sed -n 2p ".devnet-launches/$LAUNCH_ID")" || LAUNCH_STARTED=""
 case "$LAUNCH_PGID" in
   '' | 0* | *[!0-9]*) echo "✗ Cannot read the devnet launch's record."; exit 1 ;;
 esac
+[ -n "$LAUNCH_STARTED" ] || { echo "✗ Cannot read the devnet launch's record."; exit 1; }
+
+# This launch, and only it, serves the devnet's ports on 127.0.0.1 (exit 0);
+# 3 while it does not yet; 1 with the reason otherwise.
+owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED"; }
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
-# Only this launch may answer: every listener on the API and admin ports must
-# be a process of its group (ss on Linux; lsof on macOS, which sees only this
-# user's processes, so another user's listener leaves the port looking free
-# and no request is sent). The group number is passed as data, not code.
+# Nothing is sent until scripts/devnet-owner.mjs finds this launch serving
+# both ports; it is asked again before every request round. The launch's
+# group and start time are passed as data, not code.
 node -e "
-const { execFileSync } = require('node:child_process');
-const group = process.argv[1];
-const run = (cmd, args) => {
-  try {
-    return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch (err) {
-    if (err.status === 1) return ''; // pgrep and lsof: no match
-    throw err;
-  }
-};
-// For each listening socket on the port, the processes holding it; a socket
-// whose processes ss cannot show belongs to another user.
-const listeners = (port) => {
-  if (process.platform === 'linux') {
-    return run('ss', ['-Hltnp', 'sport = :' + port]).split('\\n').filter(Boolean)
-      .map((line) => [...line.matchAll(/pid=(\\d+)/g)].map((m) => m[1]));
-  }
-  return run('lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-t']).split(/\\s+/).filter(Boolean)
-    .map((pid) => [pid]);
-};
-// 'ours', 'starting' (a port has no listener yet), 'foreign' or 'ended'.
-const ownership = () => {
-  const ours = new Set(run('pgrep', ['-g', group]).split(/\\s+/).filter(Boolean));
-  if (ours.size === 0) return 'ended';
-  let state = 'ours';
-  for (const port of [8080, 10000]) {
-    const sockets = listeners(port);
-    if (sockets.some((pids) => pids.length === 0 || pids.some((pid) => !ours.has(pid)))) return 'foreign';
-    if (sockets.length === 0) state = 'starting';
-  }
-  return state;
-};
+const { spawnSync } = require('node:child_process');
+const [group, started] = process.argv.slice(1);
+let waitingFor = 'no check yet';
 const owned = () => {
-  let state;
-  try {
-    state = ownership();
-  } catch (err) {
-    console.error('could not check which processes serve the devnet ports: ' + err.message);
-    process.exit(1);
+  const r = spawnSync('node', ['scripts/devnet-owner.mjs', group, started], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (r.status === 0) return true;
+  if (r.status === 3) {
+    waitingFor = r.stdout.trim();
+    return false;
   }
-  if (state === 'ended') {
-    console.error('the devnet launch ended before it was ready');
-    process.exit(1);
-  }
-  if (state === 'foreign') {
-    console.error('another process serves port 8080 or 10000, not this devnet launch');
-    process.exit(1);
-  }
-  return state === 'ours';
+  process.exit(1); // devnet-owner.mjs printed why
 };
 const url = '${API_URL}blocks/latest';
-const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
-const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
+const adminUrl = '${ADMIN_URL}/local-cluster/api/admin/devnet/tip';
+const faucetUrl = '${ADMIN_URL}/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
@@ -247,24 +221,34 @@ const probe = async () => {
   if (Date.now() > deadline) {
     console.error(chainReady
       ? 'timed out waiting for the devnet faucet (last response: ' + lastFaucet + ')'
-      : 'timed out waiting for the devnet node and indexer');
+      : 'timed out waiting for the devnet node and indexer (last ownership check: ' + waitingFor + ')');
     process.exit(1);
   }
   setTimeout(probe, 3000);
 };
 probe();
-" "$LAUNCH_PGID" || { echo "✗ Devnet did not become ready."; exit 1; }
+" "$LAUNCH_PGID" "$LAUNCH_STARTED" || { echo "✗ Devnet did not become ready."; exit 1; }
+
+# Before each suite, this launch must still be the one serving the ports.
+still_ours() {
+  owner_check >/dev/null || {
+    echo "✗ This test's devnet no longer serves ports 8080 and 10000; not running $1 against them."
+    exit 1
+  }
+}
 
 # Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
 # standalone smoke test.
+still_ours "the smoke test"
 INDEXER_URL="$API_URL" node integration.test.mjs
 
 # Run any off-chain or fullstack component's suite against this devnet too. Its
 # integration tests pick up INDEXER_URL and self-skip when no devnet is set.
 for component in off-chain protocol mcp; do
   if [ -f "../$component/Justfile" ]; then
+    still_ours "the $component suite"
     echo "Running $component integration tests against the devnet ..."
-    INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    INDEXER_URL="$API_URL" YACI_ADMIN_URL="$ADMIN_URL" \
       just -f "../$component/Justfile" test
   fi
 done

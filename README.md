@@ -229,7 +229,8 @@ them (`just test-integration`), and read from the preprod run's transactions.
 ## Run it
 
 Requirements: [just](https://just.systems) 1.37 or later, Aiken 1.1.24, Node 22,
-and for the devnet tests `npm install -g @bloxbean/yaci-devkit@0.12.0`.
+and for the devnet tests `npm install -g @bloxbean/yaci-devkit@0.12.0` and `lsof`
+(included on macOS; `sudo apt-get install lsof` on Debian or Ubuntu).
 
 ```bash
 just build                               # on-chain blueprint, off-chain library, console
