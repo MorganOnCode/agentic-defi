@@ -230,6 +230,9 @@ just dust-take agent-1                      # the owner takes the NIGHT back
 just dust-status agent-1                    # what the link holds and names
 ```
 
+The console shows each vault's link: the DUST address it names and the NIGHT
+its address holds.
+
 Only the owner links, moves or removes the link, or moves the NIGHT. A new
 link or a move needs the fleet running and the vault on chain; removing the
 link is allowed while frozen, so the owner can always cut the agent's DUST. A
