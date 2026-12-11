@@ -52,6 +52,14 @@ export type NodeEnv = {
 
 export { providerEnvFile } from "./provider-env.js";
 
+/**
+ * What the demo agent and seller read: the root connection files and the
+ * provider file, never off-chain/.env.local, which holds the operator's keys.
+ */
+export function demoEnvFiles(): string[] {
+  return ["../.env", "../.env.local", providerEnvFile()];
+}
+
 export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".env", providerEnvFile()]): NodeEnv {
   // The process environment comes first, then each file in order.
   const merged = mergeEnvSources([{ ...process.env }, ...envFiles.map(readEnvFile)]);

@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { mergeEnvSources, providerEnvFile, readEnvFile } from "agentic-defi-off-chain/provider-env";
+import { mergeEnvSources, providerEnvFile, readEnvFile, viteEnvSources } from "agentic-defi-off-chain/provider-env";
 
-import { defineConfig, loadEnv, type Plugin } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 
 // The console is static except for two local files the operator's own machine
@@ -82,11 +82,10 @@ function localFiles(network: Network): Plugin {
 const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "BLOCKFROST_URL", "BLOCKFROST_NETWORK", "KOIOS_API_KEY"] as const;
 
 export default defineConfig(({ command, mode }) => {
-  // loadEnv reads .env, .env.local and the mode files under the process
-  // environment, which wins: the same order for the page and the relay.
-  // The project's files win over the provider file kept outside it, by the
-  // same rule the CLI uses.
-  const env = mergeEnvSources([loadEnv(mode, root, ""), readEnvFile(providerEnvFile())]);
+  // The process environment, then the mode files, .env.local and .env, as
+  // Vite orders them, then the provider file kept outside the project; each
+  // source stays separate so a Blockfrost key keeps its own URL.
+  const env = mergeEnvSources([...viteEnvSources(root, mode), readEnvFile(providerEnvFile())]);
   const network = networkOf(env.CARDANO_NETWORK);
   const koiosKey = (env.KOIOS_API_KEY ?? "").trim();
   const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};

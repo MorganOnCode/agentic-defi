@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createProvider, describeConnection, loadEnv } from "./node.js";
+import { mergeEnvSources, readEnvFile, viteEnvSources } from "./provider-env.js";
 import { blockfrostAt } from "./providers.js";
 
 // Provider keys can sit in a file outside the working copy. With
@@ -84,6 +85,18 @@ describe("the Blockfrost key stays with its own endpoint", () => {
     writeFileSync(join(dir, "provider.env"), `BLOCKFROST_PROJECT_ID=${KEY}\nBLOCKFROST_URL=${URL}\n`, { mode: 0o600 });
     const env = loadEnv([join(dir, ".env.local"), join(dir, "provider.env")]);
     expect(env.provider).toEqual({ kind: "koios", network: "preprod", token: undefined });
+  });
+
+  it("is not sent to a URL the console's project files set without its own key", () => {
+    for (const k of keys) delete process.env[k];
+    const dir = mkdtempSync(join(tmpdir(), "provider-env-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, ".env"), `BLOCKFROST_PROJECT_ID=${KEY}\n`);
+    writeFileSync(join(dir, ".env.development.local"), "BLOCKFROST_URL=https://other-host.example\n");
+    writeFileSync(join(dir, "provider.env"), `BLOCKFROST_PROJECT_ID=${KEY}\nBLOCKFROST_URL=${URL}\n`, { mode: 0o600 });
+    const env = mergeEnvSources([...viteEnvSources(dir, "development"), readEnvFile(join(dir, "provider.env"))]);
+    expect(env.BLOCKFROST_URL).toBe("https://other-host.example");
+    expect(env.BLOCKFROST_PROJECT_ID).toBe("");
   });
 
   it("refuses a base URL that is not absolute https", () => {

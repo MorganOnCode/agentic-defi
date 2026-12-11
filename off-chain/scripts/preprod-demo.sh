@@ -29,6 +29,9 @@ esac
 [ ! -e "$record" ] || { echo "✗ $record exists: this demo starts a new deployment; move it away first" | tee -a "$out"; exit 1; }
 # Every later process refuses to act on any other connection (see loadEnv).
 export CARDANO_INIT_EXPECT_CONNECTION="$connection"
+# The agent and seller read fewer files than the CLI (no operator keys), so
+# check now that they reach the same chain, before any funds move.
+env -u OWNER_MNEMONIC -u PROTOCOL_MNEMONIC -u SELLER_MNEMONIC -u AGENT_MNEMONIC node --import tsx src/demo/check-connection.ts 2>&1 | tee -a "$out" || { echo "✗ the demo agent and seller would use another connection than $connection" | tee -a "$out"; exit 1; }
 cli fund-protocol 20
 cli protocol-init 50 1000000 86400000
 cli fleet-init

@@ -4,8 +4,8 @@ import {
   createProvider,
   deploymentName,
   loadDeployment,
+  demoEnvFiles,
   loadEnv,
-  providerEnvFile,
   queueWriter,
   resolveNetwork,
   waitForRefill,
@@ -30,7 +30,7 @@ import { unitOf, Vault } from "../vault.js";
 const [name, callsArg = "3", sellerUrl = "http://localhost:4402/quote"] = process.argv.slice(2);
 if (!name) throw new Error("usage: demo-agent <vault-name> [calls] [seller-url]");
 
-const env = loadEnv(["../.env", "../.env.local", providerEnvFile()]);
+const env = loadEnv(demoEnvFiles());
 const mnemonic = (process.env.AGENT_MNEMONIC ?? "").trim();
 delete process.env.AGENT_MNEMONIC;
 if (!mnemonic) throw new Error(`AGENT_MNEMONIC is not set: start the demo agent with just demo-agent ${name}`);

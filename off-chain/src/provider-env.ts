@@ -20,6 +20,18 @@ export function readEnvFile(path: string): Record<string, string> {
   return existsSync(path) ? parseDotenv(readFileSync(path)) : {};
 }
 
+/**
+ * The sources Vite reads for `mode` in `dir`, highest priority first, kept
+ * apart so mergeEnvSources can keep a Blockfrost key with its own URL:
+ * Vite's own loadEnv has already merged them field by field.
+ */
+export function viteEnvSources(dir: string, mode: string): Record<string, string | undefined>[] {
+  return [
+    { ...process.env },
+    ...[`.env.${mode}.local`, `.env.${mode}`, ".env.local", ".env"].map((f) => readEnvFile(join(dir, f))),
+  ];
+}
+
 // A Blockfrost key belongs to the endpoint saved beside it, so these three
 // always come from the same source.
 const BLOCKFROST_ENDPOINT = ["BLOCKFROST_URL", "BLOCKFROST_PROJECT_ID", "BLOCKFROST_NETWORK"];
