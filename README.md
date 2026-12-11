@@ -216,17 +216,25 @@ On Midnight every transaction pays its fee in DUST, which NIGHT generates once
 a mapping entry at Midnight's own mapping validator on Cardano links the stake
 credential holding the NIGHT to a DUST address. The DUST link gives each vault
 a NIGHT address, owned by the vault's owner, whose stake credential is the
-vault's `dust_link` script; the owner links it to the agent's DUST address.
-The agent gets DUST for its Midnight fees and never holds the NIGHT. DUST pays
-Midnight fees only: the vault's Cardano fees stay in ADA.
+vault's `dust_link` script; the owner links it to the agent's DUST address, so
+the agent never holds the NIGHT. DUST pays Midnight fees only: the vault's
+Cardano fees stay in ADA.
+
+Not yet shown: that Midnight credits DUST to a script credential. Midnight's
+own dApp registers stake keys only, and Midnight decides what its node counts.
+Until a preprod registration is seen generating DUST on Midnight, the link is
+proven on Cardano's side only. It runs on Cardano test networks only, with
+preprod's test cNIGHT (policy
+`d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1`, empty asset name);
+it refuses mainnet, whose mapping validator is another script.
 
 ```bash
 just dust-init agent-1                      # register agent-1's link, once
-just dust-night agent-1 <unit> <quantity>   # the owner sends NIGHT to the link's address
+just dust-night agent-1 <quantity>          # the owner sends test cNIGHT to the link's address
 just dust-link agent-1 <dust address hex>   # link it to the agent's DUST address
 just dust-move agent-1 <dust address hex>   # move the link to another DUST address
 just dust-remove agent-1                    # remove the link (allowed while frozen)
-just dust-take agent-1                      # the owner takes the NIGHT back
+just dust-take agent-1                      # the owner takes NIGHT back, up to 10 outputs per run
 just dust-status agent-1                    # what the link holds and names
 ```
 
@@ -235,11 +243,10 @@ its address holds.
 
 Only the owner links, moves or removes the link, or moves the NIGHT. A new
 link or a move needs the fleet running and the vault on chain; removing the
-link is allowed while frozen, so the owner can always cut the agent's DUST. A
-freeze does not stop DUST already being generated: removing the link or
-taking the NIGHT back does. Whether Midnight's node credits DUST to a script
-credential is Midnight's to decide (its own dApp registers stake keys); the
-devnet test runs Midnight's mapping validator, not its node.
+link is allowed while frozen and never moves NIGHT, so the owner can always
+remove it in one small transaction. A freeze does not stop DUST already being
+generated: removing the link or taking the NIGHT back does. The devnet test
+runs Midnight's mapping validator, not its node, with a stand-in for NIGHT.
 
 ### Give an AI agent its vault over MCP
 
@@ -321,7 +328,8 @@ A new protocol version is a new rule script that owners opt into.
   its testnet bytecode, copied unmodified from Midnight's
   [cNIGHT-to-DUST dApp](https://github.com/midnightntwrk/midnight-cnight-to-dust-dapp)
   into `off-chain/src/midnight-mapping.ts`, so the devnet test runs the real
-  validator. The DUST link only builds transactions for it.
+  validator, with its licence in `off-chain/licenses/`. The DUST link only
+  builds transactions for it.
 - Everything under `on-chain/lib/agent_vault`, `on-chain/lib/drip`,
   `on-chain/lib/dust_link`, `on-chain/validators/agent_rule*`,
   `on-chain/validators/drip_forwarder*`, `on-chain/validators/dust_link*`,

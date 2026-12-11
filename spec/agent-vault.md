@@ -207,8 +207,9 @@ that validator's auth token and the inline datum `DustMappingDatum {
 c_wallet, dust_address }`. The mapping validator accepts a `Script`
 credential as `c_wallet` when the transaction withdraws from that script.
 
-The link lets an operator give a vault's agent DUST for its Midnight fees
-from NIGHT the operator owns, without handing the agent the NIGHT. DUST pays
+The link is meant to give a vault's agent DUST for its Midnight fees from
+NIGHT the operator owns, without handing the agent the NIGHT; whether it does
+depends on Midnight crediting a script credential (below). DUST pays
 Midnight fees only: the vault's Cardano fees stay in ADA. The vault itself
 cannot hold the NIGHT: the library wallet sits at an address with no stake
 part, keeps that address on every spend, and treats an output without its NFT
@@ -240,14 +241,22 @@ credential `Script(dust_link)`), and the `c_wallet` its mapping entry names.
 - **publish**: anyone may register the stake credential; only the owner may
   unregister it.
 
-What it gives: the agent's Midnight fees come from the operator's NIGHT,
-under the operator's key and the fleet's freeze, and an agent key never holds
-NIGHT. What it does not give:
+The client counts as NIGHT only preprod's test cNIGHT (policy
+`d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1`, empty asset name)
+and refuses mainnet, whose mapping validator is another script. Removing the
+link moves no NIGHT, and taking NIGHT back spends a bounded number of outputs
+per transaction, so neither can outgrow a transaction's limits.
 
-- **Midnight's side is outside this code.** Whether Midnight's node credits
-  DUST to a `Script` credential is decided by Midnight, not by this
-  validator; Midnight's own dApp registers key credentials only. Midnight's
-  documentation gives about 12 hours from registration to DUST.
+What it gives: the mapping entry naming the agent's DUST address is under the
+operator's key and the fleet's freeze, and an agent key never holds NIGHT.
+What it does not give:
+
+- **Midnight's side is outside this code, and not yet observed.** Whether
+  Midnight's node credits DUST to a `Script` credential is decided by
+  Midnight, not by this validator; Midnight's own dApp registers key
+  credentials only. Until a preprod registration is seen generating DUST, the
+  agent getting DUST is a goal, not a property. Midnight's documentation gives
+  about 12 hours from registration to DUST.
 - **A freeze does not stop DUST already generated or being generated.** It
   stops new entries and moves; removing the entry, or moving the NIGHT out of
   the NIGHT address, is what ends generation.

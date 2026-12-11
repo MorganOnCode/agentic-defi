@@ -3,7 +3,9 @@
 // not this project's: Apache-2.0, from midnight-reserve-contracts
 // (validators/cnight_generates_dust.ak), copied byte for byte from the
 // testnet bytecode in Midnight's cNIGHT-to-DUST dApp
-// (src/config/contract_blueprint.ts). It is unparameterised, so this one
+// (src/config/contract_blueprint.ts). Its licence, unmodified, is in
+// ../licenses/midnight-cnight-to-dust-dapp.LICENSE; this project's own
+// licensing is unchanged. It is unparameterised, so this one
 // script has the same hash on every network it is put on: on Cardano preprod
 // it locks addr_test1wplxjzranravtp574s2wz00md7vz9rzpucu252je68u9a8qzjheng.
 // The devnet test puts it on a local chain to run the real validator.
