@@ -4,83 +4,119 @@
 <meta charset="utf-8">
 <title>devex-hackathon pitch</title>
 <style>
+  /* The homepage's look: its night indigo and #8f8bff accent, Inter, and the
+     mascots from its artwork. The cover is dark like the homepage; the other
+     pages stay light so the PDF reads and prints well. #8f8bff is too pale for
+     text on white, so text and lines use --accent, a deeper shade of the same
+     hue, and --accent-bright fills shapes. Inter is embedded as static
+     weights: Chromium prints a variable font as Type 3 glyphs. */
+  @font-face { font-family: "Inter Pitch"; src: url("assets/inter-400.woff2") format("woff2"); font-weight: 400; font-style: normal; }
+  @font-face { font-family: "Inter Pitch"; src: url("assets/inter-600.woff2") format("woff2"); font-weight: 600; font-style: normal; }
+  @font-face { font-family: "Inter Pitch"; src: url("assets/inter-700.woff2") format("woff2"); font-weight: 700; font-style: normal; }
   @page { size: 13.333in 7.5in; margin: 0; }
   :root {
-    --ink: #14171c;
-    --ink-2: #3d4450;
-    --ink-3: #6b7380;
-    --line: #d9dde3;
-    --panel: #f3f5f8;
-    --accent: #1d5bd8;
-    --accent-dim: #e3ebfb;
-    --ok: #1f7a4d;
-    --ok-dim: #e2f3ea;
-    --warn: #9a5b00;
-    --warn-dim: #fbefdc;
+    --night: #0e0c1d;
+    --night-2: #161330;
+    --night-line: #2a2650;
+    --night-fg: #f0eeff;
+    --night-muted: #a9a4cc;
+    --ink: #15132b;
+    --ink-2: #3c3a57;
+    --ink-3: #6a6787;
+    --line: #e3e1f0;
+    --panel: #f6f5fc;
+    --accent: #534cd1;
+    --accent-bright: #8f8bff;
+    --accent-soft: #b9b6ff;
+    --accent-dim: #eeedff;
+    --ok: #17734a;
+    --ok-dim: #e3f4ea;
+    --warn: #8f5500;
+    --warn-dim: #fbf0dc;
     --bad: #a3271f;
-    --bad-dim: #f9e3e1;
+    --bad-dim: #fae4e2;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   html, body { margin: 0; padding: 0; background: #fff; color: var(--ink);
-    font-family: "Liberation Sans", "Helvetica Neue", Arial, sans-serif; }
+    font-family: "Inter Pitch", "Inter Variable", Inter, system-ui, sans-serif; font-feature-settings: "tnum" 0; }
   .slide { width: 13.333in; height: 7.5in; padding: 0.55in 0.7in 0.5in; position: relative;
     page-break-after: always; break-after: page; overflow: hidden; display: flex; flex-direction: column; }
+  .slide::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 0.14in; background: var(--accent-bright); }
   .slide:last-child { page-break-after: auto; break-after: auto; }
-  .kicker { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin: 0 0 8px; }
-  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.01em; }
-  h2 { font-size: 36px; line-height: 1.15; margin: 0 0 18px; letter-spacing: -0.01em; }
-  h3 { font-size: 21px; margin: 0 0 8px; }
-  p, li { font-size: 20px; line-height: 1.42; color: var(--ink-2); margin: 0 0 10px; }
+  .kicker { font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin: 0 0 10px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.02em; font-weight: 700; }
+  h2 { font-size: 34px; line-height: 1.15; margin: 0 0 18px; letter-spacing: -0.02em; font-weight: 700; }
+  h3 { font-size: 20px; margin: 0 0 8px; font-weight: 600; letter-spacing: -0.01em; }
+  p, li { font-size: 19px; line-height: 1.45; color: var(--ink-2); margin: 0 0 10px; }
   ul { margin: 0; padding-left: 22px; }
   li { margin-bottom: 6px; }
-  .small, .small p, .small li { font-size: 16.5px; }
+  li::marker { color: var(--accent-bright); }
+  strong { color: var(--ink); font-weight: 600; }
+  .small, .small p, .small li { font-size: 15.5px; }
   .muted { color: var(--ink-3); }
   .foot { position: absolute; left: 0.7in; right: 0.7in; bottom: 0.28in; font-size: 11px; color: var(--ink-3);
-    display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 6px; }
+    display: flex; justify-content: space-between; gap: 24px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .foot span:last-child { font-weight: 600; color: var(--accent); white-space: nowrap; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
   .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
-  .panel { background: var(--panel); border-radius: 10px; padding: 16px 18px; }
-  .panel.accent { background: var(--accent-dim); }
-  .panel.ok { background: var(--ok-dim); }
-  .panel.warn { background: var(--warn-dim); }
-  .panel.bad { background: var(--bad-dim); }
-  blockquote { margin: 0 0 8px; padding: 14px 18px; border-left: 4px solid var(--accent); background: var(--panel);
-    font-size: 22px; line-height: 1.4; color: var(--ink); border-radius: 0 8px 8px 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .panel.accent { background: var(--accent-dim); border-color: #dcdaff; }
+  .panel.ok { background: var(--ok-dim); border-color: transparent; }
+  .panel.warn { background: var(--warn-dim); border-color: transparent; }
+  .panel.bad { background: var(--bad-dim); border-color: transparent; }
+  blockquote { margin: 0 0 8px; padding: 14px 18px; border-left: 4px solid var(--accent-bright); background: var(--accent-dim);
+    font-size: 20px; line-height: 1.42; color: var(--ink); border-radius: 0 10px 10px 0; }
   .cite { font-size: 13px; color: var(--ink-3); margin: 0 0 14px; }
-  .big { font-size: 54px; font-weight: 700; color: var(--accent); line-height: 1; margin: 0 0 4px; }
+  .big { font-size: 54px; font-weight: 700; color: var(--accent); line-height: 1; margin: 0 0 4px; letter-spacing: -0.02em; }
   .big.ink { color: var(--ink); }
-  .label { font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); font-weight: 700; }
-  table { border-collapse: collapse; width: 100%; font-size: 17px; line-height: 1.35; }
+  .label { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 16px; line-height: 1.38; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
-  th { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
-  td.num, th.num { text-align: right; white-space: nowrap; }
-  tr.hl td { background: var(--accent-dim); color: var(--ink); font-weight: 700; }
-  code, .mono { font-family: "Liberation Mono", monospace; font-size: 0.9em; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); font-weight: 600; }
+  td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr.hl td { background: var(--accent-dim); color: var(--ink); font-weight: 600; }
+  code, .mono { font-family: "Liberation Mono", ui-monospace, monospace; font-size: 0.86em; }
   a { color: var(--accent); text-decoration: none; }
-  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-    padding: 2px 7px; border-radius: 4px; background: var(--panel); color: var(--ink-3); vertical-align: middle; }
-  .tag.ok { background: var(--ok-dim); color: var(--ok); }
-  .tag.warn { background: var(--warn-dim); color: var(--warn); }
-  .tag.accent { background: var(--accent-dim); color: var(--accent); }
-  .cover { justify-content: center; }
-  .cover h1 { font-size: 54px; max-width: 10.5in; }
-  .tagline { font-size: 28px; color: var(--accent); font-weight: 700; margin: 0 0 26px; }
-  svg text { font-family: "Liberation Sans", Arial, sans-serif; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--ink-3); vertical-align: middle; }
+  .tag.ok { background: var(--ok-dim); border-color: transparent; color: var(--ok); }
+  .tag.warn { background: var(--warn-dim); border-color: transparent; color: var(--warn); }
+  .tag.accent { background: var(--accent-dim); border-color: transparent; color: var(--accent); }
+  svg text { font-family: "Inter Pitch", Inter, sans-serif; }
+
+  /* Cover: the homepage's dark hero, with its round robot mascot. */
+  .cover { justify-content: center; background: radial-gradient(circle at 80% 44%, #2c2766 0, #17143a 30%, var(--night) 62%); color: var(--night-fg); }
+  .cover::before { display: none; }
+  .cover .kicker { color: var(--accent-soft); }
+  .cover h1 { font-size: 52px; max-width: 8.2in; color: var(--night-fg); }
+  .cover .tagline { font-size: 28px; color: var(--accent-soft); font-weight: 600; letter-spacing: -0.01em; margin: 0 0 30px; max-width: 8in; }
+  .cover .panel { background: rgba(22, 19, 48, 0.88); border-color: var(--night-line); }
+  .cover .panel p { color: var(--night-fg) !important; font-size: 17px; }
+  .cover .panel .label { color: var(--night-muted); }
+  .cover .byline { color: var(--night-muted); margin-top: 26px; font-size: 17px; }
+  .cover .foot { border-top-color: var(--night-line); color: var(--night-muted); }
+  .cover .foot span:last-child { color: var(--accent-soft); }
+  .cover .mascot { position: absolute; right: 0.55in; top: 1.15in; width: 4.2in; }
+  .cover .orb { position: absolute; }
 </style>
 </head>
 <body>
 
 <!-- 1. Cover -->
 <section class="slide cover">
-  <p class="kicker">Cardano DevTools Hackathon · pitch</p>
+  <img class="orb" src="assets/orb-pink.png" alt="" style="right: 4.9in; top: 0.95in; width: 0.34in;">
+  <img class="orb" src="assets/star.png" alt="" style="right: 0.9in; top: 0.7in; width: 0.36in;">
+  <img class="orb" src="assets/orb-blue.png" alt="" style="right: 0.62in; top: 3.72in; width: 0.32in;">
+  <img class="mascot" src="assets/core.png" alt="The project's round robot mascot">
+  <p class="kicker">Cardano DevX Hackathon · pitch</p>
   <h1>devex-hackathon: budget accounts for treasuries that let AI agents spend</h1>
   <p class="tagline">Give the agent a budget, not the treasury.</p>
-  <div class="grid3" style="max-width: 11in;">
-    <div class="panel"><p class="label">Lead buyer</p><p style="margin:4px 0 0; color: var(--ink);">DAO and team treasuries whose AI agents pay for APIs, data and compute</p></div>
-    <div class="panel"><p class="label">Built on</p><p style="margin:4px 0 0; color: var(--ink);">The ContractsLibrary smart wallet, Settings, allow-list, fee cap and linear vesting</p></div>
-    <div class="panel"><p class="label">Status</p><p style="margin:4px 0 0; color: var(--ink);">Running on the public preprod test network, with every transaction listed in the README</p></div>
+  <div class="grid3" style="max-width: 11.9in;">
+    <div class="panel"><p class="label">Lead buyer</p><p style="margin:4px 0 0;">DAO and team treasuries whose AI agents pay for APIs, data and compute</p></div>
+    <div class="panel"><p class="label">Built on</p><p style="margin:4px 0 0;">The ContractsLibrary smart wallet, Settings, allow-list, fee cap and linear vesting</p></div>
+    <div class="panel"><p class="label">Status</p><p style="margin:4px 0 0;">Running on the public preprod test network, with every transaction listed in the README</p></div>
   </div>
-  <p class="muted" style="margin-top: 28px;">Morgan · github.com/MorganOnCode · Working name: devex-hackathon</p>
+  <p class="byline">Morgan · github.com/MorganOnCode · Working name: devex-hackathon</p>
   <div class="foot"><span>All dollar figures use ADA = $0.13 (CoinGecko, 10 Dec 2026).</span><span>1 / 15</span></div>
 </section>
 
@@ -103,7 +139,7 @@
     </div>
   </div>
   <p style="margin-top: 22px; font-size: 19px; color: var(--ink);">What a treasury needs is the layer in between: a separate account per agent, with limits the chain enforces on what leaves it, a disbursement trail by default, and one switch that stops every agent drawing on its vault.</p>
-  <div class="foot"><span>devex-hackathon</span><span>2 / 15</span></div>
+  <div class="foot"><span>devex-hackathon · Cardano DevX Hackathon</span><span>2 / 15</span></div>
 </section>
 
 <!-- 3. The gap in the audit's words -->
@@ -140,19 +176,19 @@
   <div class="grid2" style="grid-template-columns: 1.15fr 1fr;">
     <div>
       <svg viewBox="0 0 600 250" width="100%" role="img" aria-label="Scores out of 100: Ethereum reference for C2 93.8, Cardano C1 Wallets 50.0, Cardano C2 43.8">
-        <text x="0" y="16" font-size="13" fill="#6b7380">Audit score out of 100 (pages 28 and 49)</text>
-        <g font-size="14" fill="#3d4450">
+        <text x="0" y="16" font-size="13" fill="#6a6787">Audit score out of 100 (pages 28 and 49)</text>
+        <g font-size="14" fill="#3c3a57">
           <text x="0" y="62">Ethereum, C2 reference</text>
           <text x="0" y="132">Cardano, C1 Wallets (Tier 3)</text>
           <text x="0" y="202">Cardano, C2 (Tier 2)</text>
         </g>
-        <rect x="200" y="44" width="337.7" height="28" rx="4" fill="#c9cfd8"/>
-        <text x="545" y="64" font-size="15" fill="#14171c" font-weight="700">93.8</text>
-        <rect x="200" y="114" width="180" height="28" rx="4" fill="#c9cfd8"/>
-        <text x="388" y="134" font-size="15" fill="#14171c" font-weight="700">50.0</text>
-        <rect x="200" y="184" width="157.7" height="28" rx="4" fill="#1d5bd8"/>
-        <text x="365" y="204" font-size="15" fill="#1d5bd8" font-weight="700">43.8</text>
-        <line x1="200" y1="34" x2="200" y2="226" stroke="#9aa3af"/>
+        <rect x="200" y="44" width="337.7" height="28" rx="4" fill="#cfcde3"/>
+        <text x="545" y="64" font-size="15" fill="#15132b" font-weight="700">93.8</text>
+        <rect x="200" y="114" width="180" height="28" rx="4" fill="#cfcde3"/>
+        <text x="388" y="134" font-size="15" fill="#15132b" font-weight="700">50.0</text>
+        <rect x="200" y="184" width="157.7" height="28" rx="4" fill="#8f8bff"/>
+        <text x="365" y="204" font-size="15" fill="#534cd1" font-weight="700">43.8</text>
+        <line x1="200" y1="34" x2="200" y2="226" stroke="#a19fbb"/>
       </svg>
     </div>
     <div>
@@ -190,7 +226,7 @@
     </div>
   </div>
   <p class="small muted" style="margin-top: 12px;">Why treasuries first: they already hold the money, already use multisig, and must account for every payment. Agent operators running their own agents are a later market for the same vault (slide 14).</p>
-  <div class="foot"><span>devex-hackathon</span><span>5 / 15</span></div>
+  <div class="foot"><span>devex-hackathon · Cardano DevX Hackathon</span><span>5 / 15</span></div>
 </section>
 
 <!-- 6. How it works -->
@@ -198,38 +234,38 @@
   <p class="kicker">How it works</p>
   <h2>A library smart wallet with one extra rule, run on every agent spend</h2>
   <svg viewBox="0 0 1180 360" width="100%" role="img" aria-label="The treasury owner funds and controls a vault; every agent spend runs agent_rule and three library rules; refills go to the agent float and a fee goes to the protocol treasury; the float pays sellers">
-    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6b7380"/></marker></defs>
-    <rect x="10" y="130" width="210" height="96" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
-    <text x="115" y="166" font-size="17" font-weight="700" text-anchor="middle" fill="#14171c">Treasury owner</text>
-    <text x="115" y="190" font-size="13" text-anchor="middle" fill="#3d4450">funds, sets limits, co-signs,</text>
-    <text x="115" y="208" font-size="13" text-anchor="middle" fill="#3d4450">freezes, closes: no fee</text>
-    <line x1="220" y1="178" x2="300" y2="178" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
-    <rect x="304" y="30" width="460" height="300" rx="12" fill="#e3ebfb" stroke="#1d5bd8"/>
-    <text x="534" y="62" font-size="17" font-weight="700" text-anchor="middle" fill="#14171c">Vault: ContractsLibrary smart wallet</text>
-    <text x="534" y="86" font-size="13" text-anchor="middle" fill="#3d4450">every agent spend must pass all four</text>
-    <rect x="326" y="102" width="416" height="62" rx="8" fill="#fff" stroke="#1d5bd8"/>
-    <text x="342" y="127" font-size="14" font-weight="700" fill="#1d5bd8">agent_rule (this project)</text>
-    <text x="342" y="150" font-size="13" fill="#3d4450">agent key and expiry · budget per period · co-sign · protocol fee</text>
-    <rect x="326" y="174" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
-    <text x="342" y="199" font-size="13" fill="#3d4450">Recipient allow-list (library): float, treasury, approved sellers</text>
-    <rect x="326" y="222" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
-    <text x="342" y="247" font-size="13" fill="#3d4450">Network fee cap (library): at most 3 ADA</text>
-    <rect x="326" y="270" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
-    <text x="342" y="295" font-size="13" fill="#3d4450">Signer floor (library): agent keys from the fleet Settings</text>
-    <line x1="764" y1="130" x2="850" y2="100" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
-    <text x="772" y="98" font-size="12" fill="#6b7380">refill</text>
-    <line x1="764" y1="240" x2="850" y2="270" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
-    <text x="770" y="278" font-size="12" fill="#6b7380">fee</text>
-    <rect x="854" y="56" width="150" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
-    <text x="929" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Agent float</text>
-    <text x="929" y="112" font-size="12" text-anchor="middle" fill="#3d4450">small hot balance</text>
-    <line x1="1004" y1="96" x2="1060" y2="96" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
-    <rect x="1064" y="56" width="106" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
-    <text x="1117" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Sellers</text>
-    <text x="1117" y="112" font-size="12" text-anchor="middle" fill="#3d4450">paid APIs</text>
-    <rect x="854" y="232" width="316" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
-    <text x="1012" y="266" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Protocol treasury</text>
-    <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3d4450">0.5% of each refill, at least a floor</text>
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6a6787"/></marker></defs>
+    <rect x="10" y="130" width="210" height="96" rx="10" fill="#f6f5fc" stroke="#e3e1f0"/>
+    <text x="115" y="166" font-size="17" font-weight="700" text-anchor="middle" fill="#15132b">Treasury owner</text>
+    <text x="115" y="190" font-size="13" text-anchor="middle" fill="#3c3a57">funds, sets limits, co-signs,</text>
+    <text x="115" y="208" font-size="13" text-anchor="middle" fill="#3c3a57">freezes, closes: no fee</text>
+    <line x1="220" y1="178" x2="300" y2="178" stroke="#6a6787" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="304" y="30" width="460" height="300" rx="12" fill="#eeedff" stroke="#534cd1"/>
+    <text x="534" y="62" font-size="17" font-weight="700" text-anchor="middle" fill="#15132b">Vault: ContractsLibrary smart wallet</text>
+    <text x="534" y="86" font-size="13" text-anchor="middle" fill="#3c3a57">every agent spend must pass all four</text>
+    <rect x="326" y="102" width="416" height="62" rx="8" fill="#fff" stroke="#534cd1"/>
+    <text x="342" y="127" font-size="14" font-weight="700" fill="#534cd1">agent_rule (this project)</text>
+    <text x="342" y="150" font-size="12" fill="#3c3a57">agent key and expiry · budget per period · co-sign · protocol fee</text>
+    <rect x="326" y="174" width="416" height="40" rx="8" fill="#fff" stroke="#e3e1f0"/>
+    <text x="342" y="199" font-size="13" fill="#3c3a57">Recipient allow-list (library): float, treasury, approved sellers</text>
+    <rect x="326" y="222" width="416" height="40" rx="8" fill="#fff" stroke="#e3e1f0"/>
+    <text x="342" y="247" font-size="13" fill="#3c3a57">Network fee cap (library): at most 3 ADA</text>
+    <rect x="326" y="270" width="416" height="40" rx="8" fill="#fff" stroke="#e3e1f0"/>
+    <text x="342" y="295" font-size="13" fill="#3c3a57">Signer floor (library): agent keys from the fleet Settings</text>
+    <line x1="764" y1="130" x2="850" y2="100" stroke="#6a6787" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="772" y="98" font-size="12" fill="#6a6787">refill</text>
+    <line x1="764" y1="240" x2="850" y2="270" stroke="#6a6787" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="770" y="278" font-size="12" fill="#6a6787">fee</text>
+    <rect x="854" y="56" width="150" height="80" rx="10" fill="#f6f5fc" stroke="#e3e1f0"/>
+    <text x="929" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#15132b">Agent float</text>
+    <text x="929" y="112" font-size="12" text-anchor="middle" fill="#3c3a57">small hot balance</text>
+    <line x1="1004" y1="96" x2="1060" y2="96" stroke="#6a6787" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="1064" y="56" width="106" height="80" rx="10" fill="#f6f5fc" stroke="#e3e1f0"/>
+    <text x="1117" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#15132b">Sellers</text>
+    <text x="1117" y="112" font-size="12" text-anchor="middle" fill="#3c3a57">paid APIs</text>
+    <rect x="854" y="232" width="316" height="80" rx="10" fill="#f6f5fc" stroke="#e3e1f0"/>
+    <text x="1012" y="266" font-size="15" font-weight="700" text-anchor="middle" fill="#15132b">Protocol treasury</text>
+    <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3c3a57">0.5% of each refill, at least a floor</text>
   </svg>
   <p class="small" style="margin-top: 6px;">The fee lives in the same script as the limits. The owner can remove any rule from their own vault, so removing the fee also removes the limits. No server sits between the agents and the chain, and none holds a key.</p>
   <div class="foot"><span>Full specification and threat model: spec/agent-vault.md in the repository.</span><span>6 / 15</span></div>
@@ -338,7 +374,7 @@
     </div>
   </div>
   <p class="small muted" style="margin-top: 14px;">Why not a percentage of agent payments: every x402 payment ever settled, on 12 chains, is about $42 million (Fireblocks, to November 2026). Half a percent of all of it would be $210,000. Payments from the float also stay outside the vault.</p>
-  <div class="foot"><span>devex-hackathon</span><span>10 / 15</span></div>
+  <div class="foot"><span>devex-hackathon · Cardano DevX Hackathon</span><span>10 / 15</span></div>
 </section>
 
 <!-- 11. Unit economics -->
@@ -381,7 +417,7 @@
       <tr><td>Native multisig</td><td>No: humans sign each payment</td><td>Human review of each payment</td><td>Treasury signers</td></tr>
       <tr><td>Hot wallet, refilled by hand</td><td>Yes</td><td>Its whole balance, kept small by topping up by hand</td><td>Agent</td></tr>
       <tr><td>Service applying limits off-chain</td><td>Yes</td><td>The service's word</td><td>Service</td></tr>
-      <tr class="hl"><td>devex-hackathon vault</td><td>Yes</td><td>On-chain, per period</td><td>Treasury; the agent holds only its own key</td></tr>
+      <tr class="hl"><td><span style="white-space: nowrap;">devex-hackathon</span> vault</td><td>Yes</td><td>On-chain, per period</td><td>Treasury; the agent holds only its own key</td></tr>
     </table>
     <div class="small">
       <p class="label">We do not claim</p>
@@ -393,7 +429,7 @@
       </ul>
     </div>
   </div>
-  <div class="foot"><span>devex-hackathon</span><span>12 / 15</span></div>
+  <div class="foot"><span>devex-hackathon · Cardano DevX Hackathon</span><span>12 / 15</span></div>
 </section>
 
 <!-- 13. Mainnet plan and ask -->
@@ -422,7 +458,7 @@
       </div>
     </div>
   </div>
-  <div class="foot"><span>devex-hackathon</span><span>13 / 15</span></div>
+  <div class="foot"><span>devex-hackathon · Cardano DevX Hackathon</span><span>13 / 15</span></div>
 </section>
 
 <!-- 14. Later markets -->
@@ -470,6 +506,7 @@
       </ul>
     </div>
   </div>
+  <img src="assets/core.png" alt="The project's round robot mascot" style="position: absolute; right: 0.75in; bottom: 0.65in; width: 2.3in;">
   <div class="foot"><span>devex-hackathon is a working name.</span><span>15 / 15</span></div>
 </section>
 
