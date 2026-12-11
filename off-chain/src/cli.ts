@@ -5,6 +5,7 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluat
 import { AgentClient, cosignAndSubmit, floatHoldings, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { Drip, dripSummary, releasable } from "./drip.js";
+import { DustLink } from "./dust.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
@@ -507,6 +508,67 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
         `  ${l.utxo.input.txHash}#${l.utxo.input.outputIndex}: ${ada(l.total)} scheduled from ${new Date(l.datum.startTime).toISOString()} to ${new Date(l.datum.endTime).toISOString()}; ` +
           `still locked ${ada(l.locked)}, releasable now ${ada(releasable(l, now))}`,
       );
+    }
+  },
+
+  /** dust-init <name>: register the vault's DUST link script, once, before its first link. */
+  async "dust-init"(c, [name]) {
+    if (!name) throw new Error("usage: dust-init <name>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `DUST link for ${name} registered (${link.hash}); its NIGHT address is ${link.nightAddress}`, await send(c, await link.register(await ownerWallet(c))));
+  },
+
+  /** dust-night <name> <unit> <quantity>: the owner sends NIGHT (policy id + asset name, hex) to the vault's NIGHT address. */
+  async "dust-night"(c, [name, unit, quantity]) {
+    if (!name || !unit || !quantity) throw new Error("usage: dust-night <name> <unit> <quantity>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `${quantity} of ${unit} sent to ${name}'s NIGHT address`, await send(c, await link.depositNight(await ownerWallet(c), [{ unit, quantity }])));
+  },
+
+  /** dust-link <name> <dustAddressHex>: link the vault's NIGHT to the agent's Midnight DUST address. */
+  async "dust-link"(c, [name, dust]) {
+    if (!name || !dust) throw new Error("usage: dust-link <name> <dustAddressHex>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `${name}'s NIGHT linked to DUST address ${dust}`, await send(c, await link.link(await ownerWallet(c), dust)));
+  },
+
+  /** dust-move <name> <dustAddressHex>: move the link to another DUST address. */
+  async "dust-move"(c, [name, dust]) {
+    if (!name || !dust) throw new Error("usage: dust-move <name> <dustAddressHex>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `${name}'s DUST link moved to ${dust}`, await send(c, await link.move(await ownerWallet(c), dust)));
+  },
+
+  /** dust-remove <name>: remove the link; allowed while the fleet is frozen. */
+  async "dust-remove"(c, [name]) {
+    if (!name) throw new Error("usage: dust-remove <name>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `${name}'s DUST link removed`, await send(c, await link.remove(await ownerWallet(c))));
+  },
+
+  /** dust-take <name>: the owner takes all the NIGHT back. */
+  async "dust-take"(c, [name]) {
+    if (!name) throw new Error("usage: dust-take <name>");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    logTx(d, `NIGHT taken back from ${name}'s NIGHT address`, await send(c, await link.takeNight(await ownerWallet(c))));
+  },
+
+  /** dust-status <name>: the NIGHT the link holds and the entries naming it. */
+  async "dust-status"(c, [name]) {
+    if (!name) throw new Error("usage: dust-status <name>");
+    const link = new DustLink(c.input, vaultOf(c, record(c), name));
+    const s = await link.status();
+    console.log(`DUST link ${link.hash}\nNIGHT address: ${s.nightAddress}`);
+    console.log(s.held.length === 0 ? "  holds nothing" : s.held.map((a) => `  ${a.quantity} ${a.unit}`).join("\n"));
+    if (s.entries.length === 0) console.log("Not linked: no mapping entry names this link.");
+    for (const e of s.entries) {
+      console.log(`Linked to DUST address ${e.dustAddress} (${e.utxo.input.txHash}#${e.utxo.input.outputIndex})${e.authentic ? "" : ": no auth token, so Midnight ignores it"}`);
     }
   },
 

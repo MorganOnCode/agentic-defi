@@ -120,6 +120,30 @@ drip-crank name: _ready
 drip-status name: _ready
     npx tsx src/cli.ts drip-status {{name}}
 
+# The Midnight DUST link: register a vault's link once, send it NIGHT, link
+# the NIGHT to the agent's DUST address (hex), move or remove the link, take
+# the NIGHT back, and show what it holds and names.
+dust-init name: _ready
+    npx tsx src/cli.ts dust-init {{name}}
+
+dust-night name unit quantity: _ready
+    npx tsx src/cli.ts dust-night {{name}} {{unit}} {{quantity}}
+
+dust-link name dust: _ready
+    npx tsx src/cli.ts dust-link {{name}} {{dust}}
+
+dust-move name dust: _ready
+    npx tsx src/cli.ts dust-move {{name}} {{dust}}
+
+dust-remove name: _ready
+    npx tsx src/cli.ts dust-remove {{name}}
+
+dust-take name: _ready
+    npx tsx src/cli.ts dust-take {{name}}
+
+dust-status name: _ready
+    npx tsx src/cli.ts dust-status {{name}}
+
 try name ada flag="": _ready
     npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
 
