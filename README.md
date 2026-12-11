@@ -151,13 +151,15 @@ key from `.env.local`: copy [`.env.example`](.env.example) and set
 its `dmtr-api-key` header), or `BLOCKFROST_PROJECT_ID` alone, or leave them
 empty to use Koios's public API. The same keys can live outside the working
 copy in `~/.config/devex-hackathon/provider.env`, which the console, the CLI
-and the MCP server read after the project's own files. Each process sends a
-Demeter or `BLOCKFROST_URL` endpoint at most `BLOCKFROST_MAX_RPS` requests a
-second (above 0 and at most 1; default 1) and each console page 0.5. Requests
-are spaced at 1.1 / rate seconds, so no process or page sends more than one
-request in any second. Processes and pages do not share a schedule: a console
-page, the demo agent and an owner command on one key send at most 3 in any
-second, one more for each further page or process. A 429 holds the process's
+and the MCP server read after the project's own files. A Demeter key allows 5
+requests a second. Each process sends a Demeter or `BLOCKFROST_URL` endpoint
+at most `BLOCKFROST_MAX_RPS` requests a second (above 0 and at most 5; default
+4), spaced evenly, and each console page 4. Processes and pages do not share a
+schedule, so running a console page and a command on one key at once can go
+over the key's limit; lower `BLOCKFROST_MAX_RPS` when several share a key,
+as a hosted demo with a page, an agent and a seller on one key does (1 a
+second each or less). A `BLOCKFROST_PROJECT_ID` for blockfrost.io is neither
+paced nor retried. On a Demeter or `BLOCKFROST_URL` endpoint, a 429 holds the process's
 requests until its Retry-After, or 1, 2, 4 … seconds without one; reads are
 then sent again, up to six times. A Retry-After over a minute fails the read
 at once. A transaction submit is never sent

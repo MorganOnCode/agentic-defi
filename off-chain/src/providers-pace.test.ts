@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createProvider } from "./node.js";
 import { blockfrostAt, demeterUrl, pacedBlockfrost, requestRate } from "./providers.js";
 
 // A Demeter key allows 5 requests a second, shared by the console, the agent,
@@ -182,11 +183,40 @@ describe("requests to a shared Blockfrost key", () => {
     expect(seen).toBe(1);
   });
 
-  it("refuses a rate that is not above 0 and at most 1 a second", () => {
-    for (const bad of ["-1", "0", "Infinity", "1.5", "fast"]) expect(() => requestRate(bad, 1)).toThrow("BLOCKFROST_MAX_RPS");
-    expect(requestRate("", 1)).toBe(1);
-    expect(requestRate("0.5", 1)).toBe(0.5);
+  it("refuses a rate that is not above 0 and at most a Demeter key's 5 a second", () => {
+    for (const bad of ["-1", "0", "Infinity", "5.5", "fast"]) expect(() => requestRate(bad, 4)).toThrow("BLOCKFROST_MAX_RPS");
+    expect(requestRate("", 4)).toBe(4);
+    expect(requestRate("5", 4)).toBe(5);
+    expect(requestRate("0.5", 4)).toBe(0.5);
   });
+
+  // The project's ruling for main: with no BLOCKFROST_MAX_RPS a process sends
+  // 4 requests a second, under a Demeter key's 5.
+  it("sends 4 reads a second from a process that sets no BLOCKFROST_MAX_RPS, by URL or by Demeter key", async () => {
+    const saved = process.env.BLOCKFROST_MAX_RPS;
+    delete process.env.BLOCKFROST_MAX_RPS;
+    try {
+      for (const config of [
+        { kind: "blockfrost-url" as const, url: "https://default-rate.example-port.dmtr.host", key: KEY },
+        { kind: "blockfrost" as const, url: demeterUrl("preprod", "dmtrDefaultRateKey") },
+      ]) {
+        const arrivals: number[] = [];
+        const origin = await serve((_req, res) => {
+          arrivals.push(Date.now());
+          res.end(JSON.stringify(latest));
+        });
+        const provider = pointedAt(createProvider(config), origin);
+        await Promise.all([...Array(9)].map(() => provider.get("blocks/latest")));
+        expect(arrivals).toHaveLength(9);
+        for (const t of arrivals) expect(arrivals.filter((u) => u >= t && u < t + 1000).length).toBeLessThanOrEqual(4);
+        // Nine reads 275 ms apart take 2.2 s; at one a second they would take 8.8 s.
+        expect(arrivals[8] - arrivals[0]).toBeGreaterThanOrEqual(2000);
+        expect(arrivals[8] - arrivals[0]).toBeLessThan(3000);
+      }
+    } finally {
+      if (saved !== undefined) process.env.BLOCKFROST_MAX_RPS = saved;
+    }
+  }, 15_000);
 });
 
 // The stand-in runs on its own thread, so a stalled test loop does not delay
@@ -207,7 +237,7 @@ const server = createServer((req, res) => {
 }).listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));
 `;
 
-describe("the hosted demo's clients sharing one key", () => {
+describe("clients sharing one key at one request a second or less each", () => {
   it("never puts more than one request per client, or four in all, into any second", async () => {
     const { Worker } = await import("node:worker_threads");
     const { vi } = await import("vitest");
@@ -216,7 +246,7 @@ describe("the hosted demo's clients sharing one key", () => {
       const port: number = await new Promise((r) => worker.once("message", r));
       const origin = `http://127.0.0.1:${port}`;
       // Four processes: each its own copy of the module, so its own schedule,
-      // at the rates the demo runs them: page 0.5, agent 1, seller 0.5, owner step 1.
+      // at a hosted demo's rates: page 0.5, agent 1, seller 0.5, owner step 1.
       const rates = [0.5, 1, 0.5, 1];
       const clients = [];
       for (const rate of rates) {

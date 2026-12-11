@@ -13,7 +13,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
-import { blockfrostAt, blockfrostUrlServes, demeterUrl, httpsBaseUrl, pacedBlockfrost, requestRate } from "./providers.js";
+import { blockfrostAt, blockfrostUrlServes, DEFAULT_PER_SECOND, demeterUrl, httpsBaseUrl, pacedBlockfrost, requestRate } from "./providers.js";
 import { mergeEnvSources, providerEnvFile, readEnvFile } from "./provider-env.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
@@ -106,13 +106,13 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       return config.adminUrl ? new YaciProvider(config.url, config.adminUrl) : new YaciProvider(config.url);
     case "blockfrost":
       // Demeter by key: the same key limit and pacing as a BLOCKFROST_URL.
-      return pacedBlockfrost(config.url, requestRate(process.env.BLOCKFROST_MAX_RPS, 1));
+      return pacedBlockfrost(config.url, requestRate(process.env.BLOCKFROST_MAX_RPS, DEFAULT_PER_SECOND));
     case "blockfrost-key":
       return new BlockfrostProvider(config.projectId);
     case "blockfrost-url":
-      // One request a second per process unless BLOCKFROST_MAX_RPS says
-      // otherwise: several processes share one key's limit (see blockfrostAt).
-      return blockfrostAt(config.url, config.key, requestRate(process.env.BLOCKFROST_MAX_RPS, 1));
+      // Four requests a second per process unless BLOCKFROST_MAX_RPS says
+      // otherwise, under the key's limit of five (see paceRequests).
+      return blockfrostAt(config.url, config.key, requestRate(process.env.BLOCKFROST_MAX_RPS, DEFAULT_PER_SECOND));
     case "koios":
       // Pass the network name: given a base URL, Mesh's KoiosProvider assumes
       // mainnet and finds no UTxOs at test addresses. Without a token it sends

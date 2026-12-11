@@ -10,6 +10,7 @@ import {
   dripSummary,
   blockfrostAt,
   blockfrostUrlServes,
+  DEFAULT_PER_SECOND,
   pacedBlockfrost,
   demeterUrl,
   type DeploymentRecord,
@@ -73,12 +74,10 @@ function koiosThroughDevServer(koios: KoiosProvider): KoiosProvider {
 
 // The same order as the CLI: Demeter, then a Blockfrost URL, then Blockfrost, then Koios.
 const provider = demeterKey
-  ? // The same half a request a second as a BLOCKFROST_URL page, below.
-    pacedBlockfrost(demeterUrl(network, demeterKey), 0.5)
+  ? // Four requests a second, as a CLI process: under the key's limit of five.
+    pacedBlockfrost(demeterUrl(network, demeterKey), DEFAULT_PER_SECOND)
   : useBlockfrostUrl
-  ? // Half a request a second: at most one in any second from this page, and
-    // the page's share of the key stays below the server processes'.
-    blockfrostAt(blockfrostUrl, blockfrostKey, 0.5)
+  ? blockfrostAt(blockfrostUrl, blockfrostKey, DEFAULT_PER_SECOND)
   : blockfrostKey && !blockfrostUrl
   ? new BlockfrostProvider(blockfrostKey)
   : // A network name, not a URL (Mesh treats any URL as mainnet); without a

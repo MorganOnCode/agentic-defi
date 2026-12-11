@@ -28,7 +28,7 @@ export function httpsBaseUrl(url: string): string {
  * which takes its key in the dmtr-api-key header. Mesh sends no key for a
  * base URL, so the header is set on its HTTP client here.
  */
-export function blockfrostAt(url: string, key: string, maxPerSecond = 1): BlockfrostProvider {
+export function blockfrostAt(url: string, key: string, maxPerSecond = DEFAULT_PER_SECOND): BlockfrostProvider {
   const base = httpsBaseUrl(url);
   const provider = new BlockfrostProvider(base);
   const http = (provider as unknown as { _axiosInstance: AxiosLike })._axiosInstance;
@@ -85,14 +85,20 @@ const RETRIES_ON_429 = 6;
 const LONGEST_RETRY_AFTER_MS = 60_000;
 
 /**
- * Requests a second for one process: above 0 and at most 1. With the pacer's
- * spacing (1.1 / rate seconds) no process sends two requests in any second,
- * so the key's busiest second is at most the number of processes and pages.
+ * Requests a second for one process when BLOCKFROST_MAX_RPS is not set: under
+ * a Demeter key's limit of 5 a second.
+ */
+export const DEFAULT_PER_SECOND = 4;
+
+/**
+ * Requests a second for one process: above 0 and at most a Demeter key's 5.
+ * Processes and pages each keep their own schedule, so a key's total is the
+ * sum of their rates.
  */
 export function requestRate(value: string | number | undefined, fallback: number): number {
   if (value === undefined || String(value).trim() === "") return fallback;
   const rate = Number(value);
-  if (!Number.isFinite(rate) || rate <= 0 || rate > 1) throw new Error(`BLOCKFROST_MAX_RPS must be a number above 0 and at most 1, not "${value}"`);
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 5) throw new Error(`BLOCKFROST_MAX_RPS must be a number above 0 and at most 5, not "${value}"`);
   return rate;
 }
 
@@ -107,7 +113,7 @@ export function retryAfterMs(header: string | undefined, now: number): number | 
 function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): void {
   // A tenth wider than an even split: requests can arrive a little closer
   // together than they left, and one more in a second is over the limit.
-  const gapMs = 1100 / requestRate(maxPerSecond, 1);
+  const gapMs = 1100 / requestRate(maxPerSecond, DEFAULT_PER_SECOND);
   const schedule = schedules.get(endpoint) ?? { turn: Promise.resolve(), lastSent: Number.NEGATIVE_INFINITY, holdUntil: 0 };
   schedules.set(endpoint, schedule);
   http.interceptors.request.use((config) => {
