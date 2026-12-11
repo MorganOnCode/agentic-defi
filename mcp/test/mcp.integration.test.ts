@@ -137,15 +137,19 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
     expect(start.isError).toBe(false);
     expect(start.body).toMatchObject({ vault: "agent-mcp", unit: "lovelace", budgetLeft: "50000000", cosignAbove: "20000000", frozen: false });
 
-    // A 5 ADA refill pays the 1 ADA fee floor and lands in the float.
+    // A 5 ADA refill pays the 1 ADA fee floor and lands in the float. The
+    // agent reads and pays right after it with no wait of its own: on preprod
+    // a payment sent before the refill was in a block spent the same float
+    // input and the ledger refused it.
     const floatBefore = await lovelaceAt(agent.address);
     const refill = await call("vault_refill", { amount: (5n * ADA).toString() });
     expect(refill.body).toMatchObject({ status: "submitted", amount: "5000000" });
-    await onChain(refill.body.txHash as string);
+    const afterRefill = await call("vault_budget");
     const networkFee = BigInt(refill.body.networkFee as string);
     expect(await lovelaceAt(agent.address)).toBe(floatBefore + 5n * ADA - networkFee);
     const protocolFee = BigInt(refill.body.protocolFee as string);
     expect(protocolFee).toBeGreaterThanOrEqual(1_000_000n);
+    expect(afterRefill.body.budgetLeft).toBe((50n * ADA - 5n * ADA - protocolFee).toString());
 
     // The agent pays the seller 3 ADA from its float.
     const sellerBefore = await lovelaceAt(seller.address);

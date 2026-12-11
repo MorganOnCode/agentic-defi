@@ -80,10 +80,19 @@ export function vaultServer(
       title: "Refill the float",
       description:
         "Move an amount of the budget asset from the vault to the agent's float, paying the protocol fee. The vault " +
-        "refuses more than the budget left; above the co-sign amount the refill waits for the owner's approval.",
+        "refuses more than the budget left; above the co-sign amount the refill waits for the owner's approval. A " +
+        "refill sent returns once it is in a block.",
       inputSchema: { amount: units },
     },
-    async ({ amount }) => guarded(async () => refillView(await client.requestRefill(BigInt(amount)))),
+    async ({ amount }) =>
+      guarded(async () => {
+        const r = await client.requestRefill(BigInt(amount));
+        // The refill pays its network fee from the float: until it is in a
+        // block, a vault_pay built from the float can pick the same input and
+        // the ledger refuses one of them, and vault_budget reads the old state.
+        if (r.status === "submitted") await wait(r.txHash);
+        return refillView(r);
+      }),
   );
 
   server.registerTool(
