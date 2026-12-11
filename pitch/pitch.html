@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>devex-hackathon pitch</title>
+<style>
+  @page { size: 13.333in 7.5in; margin: 0; }
+  :root {
+    --ink: #14171c;
+    --ink-2: #3d4450;
+    --ink-3: #6b7380;
+    --line: #d9dde3;
+    --panel: #f3f5f8;
+    --accent: #1d5bd8;
+    --accent-dim: #e3ebfb;
+    --ok: #1f7a4d;
+    --ok-dim: #e2f3ea;
+    --warn: #9a5b00;
+    --warn-dim: #fbefdc;
+    --bad: #a3271f;
+    --bad-dim: #f9e3e1;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: var(--ink);
+    font-family: "Liberation Sans", "Helvetica Neue", Arial, sans-serif; }
+  .slide { width: 13.333in; height: 7.5in; padding: 0.55in 0.7in 0.5in; position: relative;
+    page-break-after: always; break-after: page; overflow: hidden; display: flex; flex-direction: column; }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .kicker { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin: 0 0 8px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.01em; }
+  h2 { font-size: 36px; line-height: 1.15; margin: 0 0 18px; letter-spacing: -0.01em; }
+  h3 { font-size: 21px; margin: 0 0 8px; }
+  p, li { font-size: 20px; line-height: 1.42; color: var(--ink-2); margin: 0 0 10px; }
+  ul { margin: 0; padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  .small, .small p, .small li { font-size: 16.5px; }
+  .muted { color: var(--ink-3); }
+  .foot { position: absolute; left: 0.7in; right: 0.7in; bottom: 0.28in; font-size: 11px; color: var(--ink-3);
+    display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 6px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .panel { background: var(--panel); border-radius: 10px; padding: 16px 18px; }
+  .panel.accent { background: var(--accent-dim); }
+  .panel.ok { background: var(--ok-dim); }
+  .panel.warn { background: var(--warn-dim); }
+  .panel.bad { background: var(--bad-dim); }
+  blockquote { margin: 0 0 8px; padding: 14px 18px; border-left: 4px solid var(--accent); background: var(--panel);
+    font-size: 22px; line-height: 1.4; color: var(--ink); border-radius: 0 8px 8px 0; }
+  .cite { font-size: 13px; color: var(--ink-3); margin: 0 0 14px; }
+  .big { font-size: 54px; font-weight: 700; color: var(--accent); line-height: 1; margin: 0 0 4px; }
+  .big.ink { color: var(--ink); }
+  .label { font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; font-size: 17px; line-height: 1.35; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  tr.hl td { background: var(--accent-dim); color: var(--ink); font-weight: 700; }
+  code, .mono { font-family: "Liberation Mono", monospace; font-size: 0.9em; }
+  a { color: var(--accent); text-decoration: none; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 4px; background: var(--panel); color: var(--ink-3); vertical-align: middle; }
+  .tag.ok { background: var(--ok-dim); color: var(--ok); }
+  .tag.warn { background: var(--warn-dim); color: var(--warn); }
+  .tag.accent { background: var(--accent-dim); color: var(--accent); }
+  .cover { justify-content: center; }
+  .cover h1 { font-size: 54px; max-width: 10.5in; }
+  .tagline { font-size: 28px; color: var(--accent); font-weight: 700; margin: 0 0 26px; }
+  svg text { font-family: "Liberation Sans", Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<!-- 1. Cover -->
+<section class="slide cover">
+  <p class="kicker">Cardano DevTools Hackathon · pitch</p>
+  <h1>devex-hackathon: budget accounts for treasuries that let AI agents spend</h1>
+  <p class="tagline">Give the agent a budget, not the treasury.</p>
+  <div class="grid3" style="max-width: 11in;">
+    <div class="panel"><p class="label">Lead buyer</p><p style="margin:4px 0 0; color: var(--ink);">DAO and team treasuries whose AI agents pay for APIs, data and compute</p></div>
+    <div class="panel"><p class="label">Built on</p><p style="margin:4px 0 0; color: var(--ink);">The ContractsLibrary smart wallet, Settings, allow-list, fee cap and linear vesting</p></div>
+    <div class="panel"><p class="label">Status</p><p style="margin:4px 0 0; color: var(--ink);">Running on the public preprod test network, with every transaction listed in the README</p></div>
+  </div>
+  <p class="muted" style="margin-top: 28px;">Morgan · github.com/MorganOnCode · Working name: devex-hackathon</p>
+  <div class="foot"><span>All dollar figures use ADA = $0.13 (CoinGecko, 10 Dec 2026).</span><span>1 / 15</span></div>
+</section>
+
+<!-- 2. Problem -->
+<section class="slide">
+  <p class="kicker">The problem</p>
+  <h2>To let an agent pay, a treasury hands it a key. A key has no limit.</h2>
+  <div class="grid3" style="margin-top: 6px;">
+    <div class="panel">
+      <h3>Native multisig</h3>
+      <p>Safe for the treasury, but every payment waits for human signers. An agent that buys data by the call cannot run on it.</p>
+    </div>
+    <div class="panel bad">
+      <h3>A hot wallet, refilled by hand</h3>
+      <p>The agent runs, but whoever steals or confuses it takes the whole balance. Someone tops it up and keeps the books by hand.</p>
+    </div>
+    <div class="panel warn">
+      <h3>A service that holds the key</h3>
+      <p>Limits are applied off-chain by a company the treasury must trust, and that company now holds a key to the funds.</p>
+    </div>
+  </div>
+  <p style="margin-top: 22px; font-size: 19px; color: var(--ink);">What a treasury needs is the layer in between: a separate account per agent, with limits the chain enforces, a disbursement trail by default, and one switch that stops every agent.</p>
+  <div class="foot"><span>devex-hackathon</span><span>2 / 15</span></div>
+</section>
+
+<!-- 3. The gap in the audit's words -->
+<section class="slide">
+  <p class="kicker">The gap, in the audit's words</p>
+  <h2>Cardano's own audit names both missing pieces</h2>
+  <div class="grid2">
+    <div>
+      <p class="label">Section 2.15, Multisig · page 20</p>
+      <blockquote>“What was not identified is the layer between them: the benchmark smart-account implementation costs nothing to create an account, supports modules and spending policies, and is integrated across applications as a signer.”</blockquote>
+      <p class="small" style="margin: 6px 0 4px;">What it says is not currently possible:</p>
+      <ul class="small">
+        <li>“Operating a treasury under policy control at no account-level cost.”</li>
+        <li>“Handing an allocator or auditor a policy-controlled disbursement trail by default.”</li>
+      </ul>
+    </div>
+    <div>
+      <p class="label">Section 2.20, AI and agentic DeFi infrastructure · page 21</p>
+      <blockquote>“One agent-payment network is live; an agentic wallet with policy-bounded keys, a tokenized compute market and agent-facing DeFi integration were not identified.”</blockquote>
+      <p class="small" style="margin: 6px 0 4px;">What it says is not currently possible:</p>
+      <ul class="small">
+        <li>“Agent-initiated interaction with Cardano DeFi under bounded key policy.”</li>
+      </ul>
+      <p class="small muted" style="margin-top: 8px;">The audit adds that this area “is itself early on every chain in the comparison set”. We quote the audit rather than claim to be first.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Source: AlphaGrowth, Cardano DeFi Ecosystem Audit, published 18 September 2026. Page numbers are PDF pages.</span><span>3 / 15</span></div>
+</section>
+
+<!-- 4. Category -->
+<section class="slide">
+  <p class="kicker">Where it sits</p>
+  <h2>Category C2: multisig, smart accounts and treasury tooling</h2>
+  <div class="grid2" style="grid-template-columns: 1.15fr 1fr;">
+    <div>
+      <svg viewBox="0 0 600 250" width="100%" role="img" aria-label="Scores out of 100: Ethereum reference for C2 93.8, Cardano C1 Wallets 50.0, Cardano C2 43.8">
+        <text x="0" y="16" font-size="13" fill="#6b7380">Audit score out of 100 (pages 28 and 49)</text>
+        <g font-size="14" fill="#3d4450">
+          <text x="0" y="62">Ethereum, C2 reference</text>
+          <text x="0" y="132">Cardano, C1 Wallets (Tier 3)</text>
+          <text x="0" y="202">Cardano, C2 (Tier 2)</text>
+        </g>
+        <rect x="200" y="44" width="337.7" height="28" rx="4" fill="#c9cfd8"/>
+        <text x="545" y="64" font-size="15" fill="#14171c" font-weight="700">93.8</text>
+        <rect x="200" y="114" width="180" height="28" rx="4" fill="#c9cfd8"/>
+        <text x="388" y="134" font-size="15" fill="#14171c" font-weight="700">50.0</text>
+        <rect x="200" y="184" width="157.7" height="28" rx="4" fill="#1d5bd8"/>
+        <text x="365" y="204" font-size="15" fill="#1d5bd8" font-weight="700">43.8</text>
+        <line x1="200" y1="34" x2="200" y2="226" stroke="#9aa3af"/>
+      </svg>
+    </div>
+    <div>
+      <p>We pitch under <strong>C2</strong>, not C1 Wallets. A treasury that controls what each agent may spend is the C2 buyer the audit describes. Its category sheet says C2 is assessed because it “Determines whether an organization can hold and move funds under policy control” (page 49).</p>
+      <p>The audit records native multisig in production, and finds the missing part is “the operating layer: modules, spending policies, roles and audited disbursement” (page 49).</p>
+      <p class="small muted">C2 is Tier 2 at 43.8. C1 Wallets is Tier 3 at 50.0 (page 28).</p>
+    </div>
+  </div>
+  <div class="foot"><span>Source: AlphaGrowth audit, section 4.1 scorecard (page 28) and the C2 category sheet (page 49).</span><span>4 / 15</span></div>
+</section>
+
+<!-- 5. Buyer and product -->
+<section class="slide">
+  <p class="kicker">Lead buyer: DAO and team treasuries</p>
+  <h2>The treasury keeps the owner key. Each agent gets a vault.</h2>
+  <div class="grid2">
+    <div>
+      <h3>What the treasury sets, per agent</h3>
+      <ul>
+        <li>A <strong>budget per period</strong> in ADA or one token, such as a stablecoin</li>
+        <li>An <strong>owner co-sign</strong> for any single spend above a set amount</li>
+        <li>A <strong>key expiry</strong>, so a forgotten agent stops on its own</li>
+        <li>An <strong>allow-list</strong>: the agent's float, approved sellers and the protocol treasury only</li>
+      </ul>
+    </div>
+    <div>
+      <h3>What the treasury gets</h3>
+      <ul>
+        <li><strong>One switch that stops every agent</strong> of the fleet</li>
+        <li>The owner can <strong>always close a vault</strong> and take everything back</li>
+        <li>A <strong>disbursement trail</strong> of every payment out of each vault, as CSV and JSON, naming who signed</li>
+        <li>A <strong>vesting drip</strong>: lock funds once and let each vault receive them on a schedule</li>
+        <li>An <strong>MCP server</strong> that gives an AI agent its vault as four tools, holding only the agent's key</li>
+      </ul>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top: 12px;">Why treasuries first: they already hold the money, already use multisig, and must account for every payment. Agent operators running their own agents are a later market for the same vault (slide 14).</p>
+  <div class="foot"><span>devex-hackathon</span><span>5 / 15</span></div>
+</section>
+
+<!-- 6. How it works -->
+<section class="slide">
+  <p class="kicker">How it works</p>
+  <h2>A library smart wallet with one extra rule, run on every agent spend</h2>
+  <svg viewBox="0 0 1180 360" width="100%" role="img" aria-label="The treasury owner funds and controls a vault; every agent spend runs agent_rule and three library rules; refills go to the agent float and a fee goes to the protocol treasury; the float pays sellers">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6b7380"/></marker></defs>
+    <rect x="10" y="130" width="210" height="96" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
+    <text x="115" y="166" font-size="17" font-weight="700" text-anchor="middle" fill="#14171c">Treasury owner</text>
+    <text x="115" y="190" font-size="13" text-anchor="middle" fill="#3d4450">funds, sets limits, co-signs,</text>
+    <text x="115" y="208" font-size="13" text-anchor="middle" fill="#3d4450">freezes, closes: no fee</text>
+    <line x1="220" y1="178" x2="300" y2="178" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="304" y="30" width="460" height="300" rx="12" fill="#e3ebfb" stroke="#1d5bd8"/>
+    <text x="534" y="62" font-size="17" font-weight="700" text-anchor="middle" fill="#14171c">Vault: ContractsLibrary smart wallet</text>
+    <text x="534" y="86" font-size="13" text-anchor="middle" fill="#3d4450">every agent spend must pass all four</text>
+    <rect x="326" y="102" width="416" height="62" rx="8" fill="#fff" stroke="#1d5bd8"/>
+    <text x="342" y="127" font-size="14" font-weight="700" fill="#1d5bd8">agent_rule (this project)</text>
+    <text x="342" y="150" font-size="13" fill="#3d4450">agent key and expiry · budget per period · co-sign · protocol fee</text>
+    <rect x="326" y="174" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
+    <text x="342" y="199" font-size="13" fill="#3d4450">Recipient allow-list (library): float, treasury, approved sellers</text>
+    <rect x="326" y="222" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
+    <text x="342" y="247" font-size="13" fill="#3d4450">Network fee cap (library): at most 3 ADA</text>
+    <rect x="326" y="270" width="416" height="40" rx="8" fill="#fff" stroke="#d9dde3"/>
+    <text x="342" y="295" font-size="13" fill="#3d4450">Signer floor (library): agent keys from the fleet Settings</text>
+    <line x1="764" y1="130" x2="850" y2="100" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="772" y="98" font-size="12" fill="#6b7380">refill</text>
+    <line x1="764" y1="240" x2="850" y2="270" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="770" y="278" font-size="12" fill="#6b7380">fee</text>
+    <rect x="854" y="56" width="150" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
+    <text x="929" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Agent float</text>
+    <text x="929" y="112" font-size="12" text-anchor="middle" fill="#3d4450">small hot balance</text>
+    <line x1="1004" y1="96" x2="1060" y2="96" stroke="#6b7380" stroke-width="2" marker-end="url(#ar)"/>
+    <rect x="1064" y="56" width="106" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
+    <text x="1117" y="90" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Sellers</text>
+    <text x="1117" y="112" font-size="12" text-anchor="middle" fill="#3d4450">paid APIs</text>
+    <rect x="854" y="232" width="316" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
+    <text x="1012" y="266" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Protocol treasury</text>
+    <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3d4450">larger of 0.5% and a 1 ADA floor, per refill</text>
+  </svg>
+  <p class="small" style="margin-top: 6px;">The fee lives in the same script as the limits. The owner can remove any rule from their own vault, so removing the fee also removes the limits. No server sits between the agents and the chain, and none holds a key.</p>
+  <div class="foot"><span>Full specification and threat model: spec/agent-vault.md in the repository.</span><span>6 / 15</span></div>
+</section>
+
+<!-- 7. Loss limit -->
+<section class="slide">
+  <p class="kicker">The promise, in dollars</p>
+  <h2>A hijacked agent takes at most its float plus its budget each period</h2>
+  <div class="grid2" style="grid-template-columns: 1fr 1.1fr;">
+    <div>
+      <p class="label">Example: a research agent with a stablecoin budget</p>
+      <table style="margin-top: 8px;">
+        <tr><td>Float (hot balance)</td><td class="num">$10</td></tr>
+        <tr><td>Budget per day</td><td class="num">$50</td></tr>
+        <tr><td>Key expiry</td><td class="num">7 days</td></tr>
+        <tr><td>Owner co-sign above</td><td class="num">$20 per spend</td></tr>
+        <tr class="hl"><td>Most a thief can take, key issued at the start of a day</td><td class="num">$360</td></tr>
+        <tr><td>Key issued mid-day (it touches eight daily periods)</td><td class="num">$410</td></tr>
+      </table>
+      <p class="small muted" style="margin-top: 8px;">$10 + $50 × 7 = $360. The vault can hold far more; the rest stays out of reach.</p>
+    </div>
+    <div>
+      <div class="panel ok" style="margin-bottom: 12px;">
+        <h3>Ends without anyone acting</h3>
+        <p class="small" style="margin:0;">When the key expires, the agent can move nothing more from the vault.</p>
+      </div>
+      <div class="panel ok" style="margin-bottom: 12px;">
+        <h3>Ends sooner with one switch</h3>
+        <p class="small" style="margin:0;">Freezing the fleet stopped the next spend 88 seconds after the command on preprod, and 23 seconds on a local devnet.</p>
+      </div>
+      <div class="panel">
+        <h3>Not covered</h3>
+        <p class="small" style="margin:0;">What is already in the float, and a stolen owner key. Payments from the float are bounded by the refill rules, not checked one by one.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Token budgets are tested on a local devnet; the preprod run used ADA. The arithmetic is the spec's worked example, in dollars.</span><span>7 / 15</span></div>
+</section>
+
+<!-- 8. Live on preprod -->
+<section class="slide">
+  <p class="kicker">Live on preprod</p>
+  <h2>The whole treasury story ran on a public test network</h2>
+  <div class="grid2" style="grid-template-columns: 1.25fr 1fr;">
+    <table>
+      <tr><th>Step</th><th>Preprod transaction</th></tr>
+      <tr><td>Agent refills 10 ADA; the treasury is paid 1.14 ADA</td><td class="mono">c66321ce…</td></tr>
+      <tr><td>Agent buys three calls from a seller, 1 ADA each</td><td class="mono">a7d8613d… da367509… e8bacf95…</td></tr>
+      <tr><td>21 ADA refill above the co-sign amount, owner co-signs</td><td class="mono">86d47b79…</td></tr>
+      <tr><td>Owner changes limits</td><td class="mono">1dfb0c15…</td></tr>
+      <tr><td>Fleet frozen, then unfrozen</td><td class="mono">1ee06d79… b008dd37…</td></tr>
+      <tr><td>Owner closes a vault</td><td class="mono">4a31fb90…</td></tr>
+      <tr><td>Agent refills and pays through the MCP server</td><td class="mono">0b15b95e… cccf06bd…</td></tr>
+      <tr><td>Vesting drip moves a release into the vault</td><td class="mono">5750c87e…</td></tr>
+    </table>
+    <div>
+      <p class="label">Refused by the rule, nothing sent</p>
+      <p class="small">Over-budget refill · expired key · spend while frozen</p>
+      <p class="label" style="margin-top: 14px;">Protocol fees earned in the run</p>
+      <p class="big">$0.59</p>
+      <p class="small">4.55 ADA: four refills at about 1.14 ADA each, visible in the console and at the treasury address.</p>
+      <p class="small muted" style="margin-top: 12px;">Full hashes, addresses and the deployment record: the repository README and <span class="mono">deployments/preprod.json</span>.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Each hash links to preprod.cardanoscan.io from the README.</span><span>8 / 15</span></div>
+</section>
+
+<!-- 9. Measured costs -->
+<section class="slide">
+  <p class="kicker">What it costs a treasury</p>
+  <h2>No protocol fee to open a vault; about $9.81 locked and returned</h2>
+  <table style="max-width: 11.6in;">
+    <tr><th>Measured</th><th class="num">ADA</th><th class="num">Dollars</th><th>Notes</th></tr>
+    <tr><td>Locked per vault</td><td class="num">75.48</td><td class="num">$9.81</td><td>All refundable: 67.97 ADA of reference scripts the owner holds, 6 ADA of stake deposits and 1.51 ADA in the vault, returned on close</td></tr>
+    <tr><td>Network fee per refill</td><td class="num">0.59 to 0.74</td><td class="num">8 to 10 cents</td><td>Preprod, scripts by reference</td></tr>
+    <tr><td>Protocol fee on a small ADA refill</td><td class="num">1.14</td><td class="num">15 cents</td><td>The 1 ADA floor, raised to the ledger's minimum for an output</td></tr>
+    <tr><td>Protocol fee on a $50 stablecoin refill</td><td class="num">n/a</td><td class="num">25 cents</td><td>0.5% of the refill, paid in the stablecoin</td></tr>
+    <tr><td>Owner actions: fund, change limits, freeze, close</td><td class="num">0</td><td class="num">$0</td><td>No protocol fee; network fee only</td></tr>
+  </table>
+  <p class="small muted" style="margin-top: 14px;">The audit's benchmark account “costs nothing to create an account” (page 20). This one charges nothing to open, but the ledger makes it lock about 75 ADA, which comes back. Sharing the library's reference scripts across vaults on mainnet would cut most of that.</p>
+  <div class="foot"><span>Measured on preprod and on a local Yaci DevKit devnet; see “Measured costs” in the README. ADA = $0.13.</span><span>9 / 15</span></div>
+</section>
+
+<!-- 10. How it earns -->
+<section class="slide">
+  <p class="kicker">How it earns</p>
+  <h2>Two lines of revenue, neither a cut of payment volume</h2>
+  <div class="grid2">
+    <div class="panel accent">
+      <p class="label">1 · Built and running on preprod</p>
+      <h3 style="font-size: 22px; margin-top: 6px;">A fee on each agent refill</h3>
+      <p>The larger of <strong>0.5%</strong> of the refill and a <strong>1 ADA floor (13 cents)</strong>, paid to the protocol treasury by the same script that enforces the limits.</p>
+      <ul class="small">
+        <li>Ceilings in code: a 1% rate and a 1 ADA floor; a token vault's floor is capped by its owner. A change waits out a 24-hour public delay.</li>
+        <li>The protocol can never move or take a vault's funds, or stop the owner closing it.</li>
+        <li>Owner actions pay nothing.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <p class="label">2 · Proposed, not built</p>
+      <h3 style="font-size: 22px; margin-top: 6px;">A hosted console plan per fleet</h3>
+      <p><strong>$49 a month</strong> per treasury fleet: alerts on spend speed, co-sign approvals from anywhere, policy templates, and the disbursement trail shared with an auditor.</p>
+      <p class="small">Today the console runs locally (<span class="mono">just frontend</span>) and is free; the price is our proposal.</p>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top: 14px;">Why not a percentage of agent payments: every x402 payment ever settled, on 12 chains, is about $42 million (Fireblocks, to November 2026). Half a percent of all of it would be $210,000. Payments from the float also stay outside the vault.</p>
+  <div class="foot"><span>devex-hackathon</span><span>10 / 15</span></div>
+</section>
+
+<!-- 11. Unit economics -->
+<section class="slide">
+  <p class="kicker">Unit economics</p>
+  <h2>Three mid-sized treasury fleets cover the running cost</h2>
+  <div class="grid2" style="grid-template-columns: 1.2fr 1fr;">
+    <div>
+      <p class="label">One treasury: five agents, each refilling $50 of stablecoin a day</p>
+      <table style="margin-top: 8px;">
+        <tr><td>Refills a month</td><td class="num">5 × 30 = 150</td></tr>
+        <tr><td>Refill fees, 0.5% of $50 = $0.25 each</td><td class="num">$37.50</td></tr>
+        <tr><td>Console plan (proposed)</td><td class="num">$49.00</td></tr>
+        <tr class="hl"><td>Revenue per treasury, a month</td><td class="num">$86.50</td></tr>
+        <tr><td>Treasury's own network fees, about $0.09 a refill</td><td class="num">$13.50</td></tr>
+        <tr><td>Treasury's refundable lock, 5 vaults</td><td class="num">$49.06</td></tr>
+      </table>
+    </div>
+    <div>
+      <p class="label">Running cost (our estimate)</p>
+      <p class="big ink">$200<span style="font-size: 22px; color: var(--ink-3);"> / month</span></p>
+      <p class="small">Hosting the console and a paid chain API plan. Nothing of ours sits in the money path, so there is no transaction server to run.</p>
+      <p class="label" style="margin-top: 14px;">Break-even</p>
+      <p class="small"><strong>3 treasuries</strong> with the console plan ($200 ÷ $86.50 = 2.3), or <strong>6</strong> on refill fees alone ($200 ÷ $37.50 = 5.3).</p>
+      <p class="small muted">The one-off cost of an independent review before mainnet is not covered by fees; it is part of the ask (slide 13).</p>
+    </div>
+  </div>
+  <div class="foot"><span>Customer profile and running cost are our assumptions. The fee rate and floor are the values deployed on preprod.</span><span>11 / 15</span></div>
+</section>
+
+<!-- 12. Alternatives and claims -->
+<section class="slide">
+  <p class="kicker">Against the alternatives, and what we do not claim</p>
+  <h2>Limits the chain enforces, with nobody else holding a key</h2>
+  <div class="grid2" style="grid-template-columns: 1.25fr 1fr;">
+    <table>
+      <tr><th></th><th>Agent pays on its own</th><th>Limit on loss</th><th>Who holds keys</th></tr>
+      <tr><td>Native multisig</td><td>No: humans sign each payment</td><td>Human review of each payment</td><td>Treasury signers</td></tr>
+      <tr><td>Hot wallet, refilled by hand</td><td>Yes</td><td>None</td><td>Agent</td></tr>
+      <tr><td>Service applying limits off-chain</td><td>Yes</td><td>The service's word</td><td>Service</td></tr>
+      <tr class="hl"><td>devex-hackathon vault</td><td>Yes</td><td>On-chain, per period</td><td>Treasury; the agent holds only its own key</td></tr>
+    </table>
+    <div class="small">
+      <p class="label">We do not claim</p>
+      <ul>
+        <li>That every payment is checked on-chain: float payments are bounded by refills.</li>
+        <li>An audit or formal verification: neither this code nor the ContractsLibrary preview is audited; the library's proofs are planned for the first half of 2027.</li>
+        <li>Protection from a stolen owner key, or from quantum attackers: all keys are Ed25519.</li>
+        <li>To be first on Cardano: we quote the audit instead.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>devex-hackathon</span><span>12 / 15</span></div>
+</section>
+
+<!-- 13. Mainnet plan and ask -->
+<section class="slide">
+  <p class="kicker">Mainnet plan and the ask</p>
+  <h2>From preprod to three paying treasuries on mainnet</h2>
+  <div class="grid2">
+    <div>
+      <table>
+        <tr><th>Target</th><th>Step</th></tr>
+        <tr><td style="white-space:nowrap">Jan 2027</td><td>Three pilot treasuries run agents on preprod; their feedback shapes the console plan</td></tr>
+        <tr><td style="white-space:nowrap">Feb 2027</td><td>Independent review of the two scripts we wrote, <span class="mono">agent_rule</span> and <span class="mono">drip_forwarder</span></td></tr>
+        <tr><td style="white-space:nowrap">Mar 2027</td><td>Mainnet launch with a cap per vault, and shared library reference scripts to cut the lock</td></tr>
+        <tr><td style="white-space:nowrap">H1 2027</td><td>Lift the cap once the ContractsLibrary's audit and formal proofs land; hosted console opens</td></tr>
+      </table>
+      <p class="small muted" style="margin-top: 8px;">Dates are targets, not commitments.</p>
+    </div>
+    <div>
+      <div class="panel accent" style="margin-bottom: 12px;">
+        <h3>Always True last-mile support</h3>
+        <p class="small" style="margin:0;">Review of how the vault uses the library's wallet and Settings; help deploying the library's scripts once for every vault on mainnet; introductions to Cardano treasuries willing to pilot.</p>
+      </div>
+      <div class="panel accent">
+        <h3>Cardano Foundation $5,000, paid on mainnet delivery</h3>
+        <p class="small" style="margin:0;">Pays toward the independent review of our two scripts and the mainnet deployment costs.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>devex-hackathon</span><span>13 / 15</span></div>
+</section>
+
+<!-- 14. Later markets -->
+<section class="slide">
+  <p class="kicker">Later markets</p>
+  <h2>The same vault, for other buyers</h2>
+  <div class="grid2">
+    <div>
+      <h3>Agent operators <span class="tag">next</span></h3>
+      <p class="small">Developers and small teams whose agents pay with x402 or Masumi. Same vault, same fee. The market is early: about $42 million of x402 payments ever, on 12 chains.</p>
+      <h3>Protocol admin keys</h3>
+      <p class="small">The audit finds that “Single-key administration remains in production at 22% of substantive respondents” (page 49). A budgeted, freezable account narrows what one key can do.</p>
+      <h3>MCP tool access <span class="tag ok">built</span></h3>
+      <p class="small">The audit lists “MCP-style tool access to chain state” as best in class for agentic infrastructure (page 64). Our MCP server already refilled and paid on preprod.</p>
+    </div>
+    <div>
+      <h3>Payroll and grants on a schedule <span class="tag ok">built</span></h3>
+      <p class="small">The vesting drip lets a treasury lock funds once and feed a vault over weeks; anyone can move what has vested, and only into the vault.</p>
+      <h3>Midnight link <span class="tag warn">in progress</span></h3>
+      <p class="small">A link to Midnight's DUST resource is being explored on a separate branch; it is not part of what this pitch claims.</p>
+      <h3>Post-quantum admin <span class="tag">idea</span></h3>
+      <p class="small">The wallet accepts a script as its admin, so a post-quantum admin key is possible. There is no post-quantum code in this entry.</p>
+    </div>
+  </div>
+  <div class="foot"><span>x402 figure: Fireblocks, to November 2026; other trackers report $15 to $50 million.</span><span>14 / 15</span></div>
+</section>
+
+<!-- 15. Team and sources -->
+<section class="slide">
+  <p class="kicker">Team and sources</p>
+  <h2>Built in the three hacking days by one developer</h2>
+  <div class="grid2">
+    <div>
+      <h3>Team</h3>
+      <p>Morgan (<span class="mono">@MorganOnCode</span>), who runs an x402 payment gateway on Cardano. The gateway is not part of this entry.</p>
+      <h3 style="margin-top: 16px;">What was built for the hackathon</h3>
+      <p class="small">The <span class="mono">agent_rule</span> and <span class="mono">drip_forwarder</span> scripts and their tests, the off-chain client and command line, the console, the MCP server and the specification. The first commit is the untouched <span class="mono">cardano-init</span> output; the ContractsLibrary scripts are used unmodified.</p>
+    </div>
+    <div class="small">
+      <h3>Sources</h3>
+      <ul>
+        <li>AlphaGrowth, <em>Cardano DeFi Ecosystem Audit</em>, published 18 September 2026: sections 2.15 and 2.20 (pages 20 and 21), scorecard (page 28), C2 sheet (page 49), agentic infrastructure (page 64).</li>
+        <li>Preprod transactions and measured costs: the repository README and <span class="mono">deployments/preprod.json</span>.</li>
+        <li>ADA price $0.13: CoinGecko, 10 December 2026.</li>
+        <li>x402 settled volume: Fireblocks, to November 2026.</li>
+        <li>ContractsLibrary v0.2.0, Apache-2.0: github.com/input-output-hk/contracts-library.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>devex-hackathon is a working name.</span><span>15 / 15</span></div>
+</section>
+
+</body>
+</html>
