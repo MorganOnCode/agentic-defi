@@ -6,6 +6,7 @@ export * from "./blueprint.js";
 export * from "./deployment.js";
 export * from "./drip.js";
 export * from "./dust.js";
+export * from "./dust-key.js";
 export * from "./midnight-mapping.js";
 export * from "./history.js";
 export * from "./providers.js";

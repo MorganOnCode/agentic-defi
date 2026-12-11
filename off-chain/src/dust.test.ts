@@ -1,6 +1,7 @@
-// The DUST link's reading of Midnight's mapping entries (spec/agent-vault.md,
-// "Midnight DUST link"): the link targets Midnight's real preprod validator,
-// and it counts only entries naming a Script credential, never a key one.
+// The DUST link's reading of Midnight's mapping entries and DUST addresses
+// (spec/agent-vault.md, "Midnight DUST link"): the link targets Midnight's
+// real preprod validator, counts only entries naming a Script credential,
+// runs on preprod only, and refuses a DUST address Midnight's node would skip.
 
 import { readFileSync } from "node:fs";
 
@@ -8,7 +9,8 @@ import { type IFetcher, mConStr0, mConStr1, resolveScriptHash, serializeData } f
 import { describe, expect, it } from "vitest";
 
 import { contextOf, parseDeployment } from "./deployment.js";
-import { assertDustAddress, decodeMappingDatum, DustLink, midnightMappingScript } from "./dust.js";
+import { decodeMappingDatum, DustLink, midnightMappingScript } from "./dust.js";
+import { bech32mEncode, dustAddressText, dustKeyBytes, formatNight } from "./dust-key.js";
 import { Vault } from "./vault.js";
 
 // Read from Cardano preprod at Midnight's mapping validator: a registration
@@ -17,6 +19,12 @@ import { Vault } from "./vault.js";
 const PREPROD_KEY_ENTRY =
   "d8799fd8799f581c2b70eca09f4c101ec849f874f76188414eb837a14ea47a5aca80b680ff582173d40ac380a646d56d74b1557cf15e682a57bab3c15747175f3be644121d832619ff";
 const PREPROD_DUST_ADDRESS = "73d40ac380a646d56d74b1557cf15e682a57bab3c15747175f3be644121d832619";
+// Two more entries read there. One holds 33 bytes of the right shape whose
+// scalar is above the BLS12-381 field order, which Midnight's node skips.
+// The other holds a bech32m DUST address as text, decoded here by hand.
+const PREPROD_OUT_OF_RANGE = "736f6af997418f523640f515f8e8d2a2f5297bf214cc5152c9fd7471542f31b6ed";
+const PREPROD_BECH32M = "mn_dust_preprod1wv89z9rnl07fqlcgr4r9jrnp9kgea5fxfte2qr7f7fk52sdrqfcsc8zkfrp";
+const PREPROD_BECH32M_BYTES = "730e511473fbfc907f081d46590e612d919ed1264af2a00fc9f26d4541a302710c";
 
 describe("Midnight DUST link", () => {
   it("uses the script that locks Midnight's preprod mapping entries", () => {
@@ -36,22 +44,44 @@ describe("Midnight DUST link", () => {
     expect(decodeMappingDatum(cbor)).toEqual({ script, dustAddress: PREPROD_DUST_ADDRESS });
   });
 
-  it("refuses mainnet, where Midnight's mapping validator is another script", () => {
-    // The vaults this project deployed on preprod, read as if on mainnet.
-    const d = parseDeployment(readFileSync(new URL("../../deployments/preprod.json", import.meta.url), "utf-8"));
-    const provider = {} as IFetcher;
-    const vault = (network: "mainnet" | "preprod") =>
-      new Vault({ provider: provider as never, network }, d.vaults[0]!, contextOf(d));
-    expect(() => new DustLink({ provider: provider as never, network: "mainnet" }, vault("mainnet"))).toThrow(/test networks only/);
-    expect(new DustLink({ provider: provider as never, network: "preprod" }, vault("preprod")).mappingAddress).toBe(
+  // The vaults this project deployed on preprod. The provider is never read:
+  // building a link and its addresses touches no chain.
+  const d = parseDeployment(readFileSync(new URL("../../deployments/preprod.json", import.meta.url), "utf-8"));
+  const provider = {} as IFetcher as never;
+  const vault = (network: "mainnet" | "preprod" | "preview") => new Vault({ provider, network }, d.vaults[0]!, contextOf(d));
+
+  it("runs on preprod and refuses mainnet and other networks, where Midnight's mapping validator differs", () => {
+    expect(() => new DustLink({ provider, network: "mainnet" }, vault("mainnet"))).toThrow(/runs on Cardano preprod/);
+    expect(() => new DustLink({ provider, network: "preview" }, vault("preview"))).toThrow(/runs on Cardano preprod/);
+    expect(() => new DustLink({ provider, network: "preprod" }, vault("mainnet"))).toThrow(/same network/);
+    expect(new DustLink({ provider, network: "preprod" }, vault("preprod")).mappingAddress).toBe(
       "addr_test1wplxjzranravtp574s2wz00md7vz9rzpucu252je68u9a8qzjheng",
     );
   });
 
-  it("accepts the DUST address lengths preprod entries hold, and nothing else", () => {
-    expect(() => assertDustAddress(PREPROD_DUST_ADDRESS)).not.toThrow();
-    expect(() => assertDustAddress(PREPROD_DUST_ADDRESS.slice(2))).not.toThrow();
-    expect(() => assertDustAddress(PREPROD_DUST_ADDRESS + "00")).toThrow(/32 or 33 bytes/);
-    expect(() => assertDustAddress("mn_dust_preprod1")).toThrow(/32 or 33 bytes/);
+  it("counts only test cNIGHT on preprod: a stand-in unit is for a local devnet", () => {
+    const link = () => new DustLink({ provider, network: "preprod" }, vault("preprod"), { nightUnit: "ab".repeat(28) + "4e49474854" });
+    expect(link).toThrow(/Only a local devnet/);
+    expect(new DustLink({ provider, network: "preprod" }, vault("preprod")).nightUnit).toBe("d2dbff622e509dda256fedbd31ef6e9fd98ed49ad91d5c0e07f68af1");
+  });
+
+  it("takes a DUST address Midnight's node accepts, as hex or bech32m", () => {
+    expect(dustKeyBytes(PREPROD_DUST_ADDRESS)).toBe(PREPROD_DUST_ADDRESS);
+    expect(dustKeyBytes(PREPROD_BECH32M)).toBe(PREPROD_BECH32M_BYTES);
+    expect(dustAddressText(PREPROD_BECH32M_BYTES)).toBe(PREPROD_BECH32M);
+  });
+
+  it("refuses a DUST address Midnight's node would skip, before anything is paid", () => {
+    expect(() => dustKeyBytes(PREPROD_OUT_OF_RANGE)).toThrow(/not a DUST public key/);
+    expect(() => dustKeyBytes(PREPROD_DUST_ADDRESS.slice(2))).toThrow(/not a DUST public key/);
+    expect(() => dustKeyBytes(PREPROD_DUST_ADDRESS + "00")).toThrow(/not a DUST public key/);
+    expect(() => dustKeyBytes(PREPROD_BECH32M.slice(0, -1) + "q")).toThrow(/not a valid bech32m/);
+    expect(() => dustKeyBytes(bech32mEncode("mn_dust_preview", PREPROD_BECH32M_BYTES))).toThrow(/mn_dust_preview address/);
+  });
+
+  it("shows Stars as NIGHT, exact to the Star", () => {
+    expect(formatNight(1_005_000n)).toBe("1.005 NIGHT");
+    expect(formatNight(1_000_000n)).toBe("1 NIGHT");
+    expect(formatNight(1n)).toBe("0.000001 NIGHT");
   });
 });

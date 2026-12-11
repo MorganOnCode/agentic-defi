@@ -120,27 +120,32 @@ drip-crank name: _ready
 drip-status name: _ready
     npx tsx src/cli.ts drip-status {{name}}
 
-# The Midnight DUST link (Cardano test networks): register a vault's link
-# once, send it test cNIGHT, link the NIGHT to the agent's DUST address (hex),
-# move or remove the link, take the NIGHT back (a bounded number of outputs
-# per run), and show what it holds and names.
+# The Midnight DUST link (Cardano preprod): register a vault's link once, send
+# it test cNIGHT in Stars (1,000,000 Stars = 1 NIGHT), link the NIGHT to the
+# agent's DUST address (mn_dust_preprod1... or hex), move it, rotate NIGHT made
+# before the current link, remove an entry (one of several by txHash#index),
+# take the NIGHT back, and show what it holds and names. Rotating and taking
+# back spend at most [batch] outputs per run (default 10): repeat until done.
 dust-init name: _ready
     npx tsx src/cli.ts dust-init {{name}}
 
-dust-night name quantity: _ready
-    npx tsx src/cli.ts dust-night {{name}} {{quantity}}
+dust-night name stars: _ready
+    npx tsx src/cli.ts dust-night {{name}} {{stars}}
 
-dust-link name dust: _ready
-    npx tsx src/cli.ts dust-link {{name}} {{dust}}
+dust-link name dust batch="": _ready
+    npx tsx src/cli.ts dust-link {{name}} {{dust}} {{batch}}
 
-dust-move name dust: _ready
-    npx tsx src/cli.ts dust-move {{name}} {{dust}}
+dust-move name dust batch="": _ready
+    npx tsx src/cli.ts dust-move {{name}} {{dust}} {{batch}}
 
-dust-remove name: _ready
-    npx tsx src/cli.ts dust-remove {{name}}
+dust-rotate name batch="": _ready
+    npx tsx src/cli.ts dust-rotate {{name}} {{batch}}
 
-dust-take name: _ready
-    npx tsx src/cli.ts dust-take {{name}}
+dust-remove name ref="": _ready
+    npx tsx src/cli.ts dust-remove {{name}} {{ref}}
+
+dust-take name batch="": _ready
+    npx tsx src/cli.ts dust-take {{name}} {{batch}}
 
 dust-status name: _ready
     npx tsx src/cli.ts dust-status {{name}}

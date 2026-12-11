@@ -5,7 +5,8 @@ import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluat
 import { AgentClient, cosignAndSubmit, floatHoldings, type PendingCosign } from "./agent.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { Drip, dripSummary, releasable } from "./drip.js";
-import { DustLink } from "./dust.js";
+import { DustLink, refOf } from "./dust.js";
+import { dustAddressText, formatNight } from "./dust-key.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
 import { contextOf, type DeploymentRecord, fleetOf } from "./deployment.js";
 import {
@@ -519,46 +520,67 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     logTx(d, `DUST link for ${name} registered (${link.hash}); its NIGHT address is ${link.nightAddress}`, await send(c, await link.register(await ownerWallet(c))));
   },
 
-  /** dust-night <name> <quantity>: the owner sends test cNIGHT to the vault's NIGHT address. */
-  async "dust-night"(c, [name, quantity]) {
-    if (!name || !quantity || !/^[0-9]+$/.test(quantity)) throw new Error("usage: dust-night <name> <quantity>");
+  /** dust-night <name> <stars>: the owner sends test cNIGHT, in Stars (1,000,000 per NIGHT), to the vault's NIGHT address. */
+  async "dust-night"(c, [name, stars]) {
+    if (!name || !stars || !/^[0-9]+$/.test(stars)) throw new Error("usage: dust-night <name> <stars>  (1,000,000 Stars = 1 NIGHT)");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `${quantity} NIGHT (${link.nightUnit}) sent to ${name}'s NIGHT address`, await send(c, await link.depositNight(await ownerWallet(c), BigInt(quantity))));
+    logTx(d, `${formatNight(BigInt(stars))} (${stars} Stars) sent to ${name}'s NIGHT address`, await send(c, await link.depositNight(await ownerWallet(c), BigInt(stars))));
   },
 
-  /** dust-link <name> <dustAddressHex>: link the vault's NIGHT to the agent's Midnight DUST address. */
-  async "dust-link"(c, [name, dust]) {
-    if (!name || !dust) throw new Error("usage: dust-link <name> <dustAddressHex>");
+  /** dust-link <name> <dustAddress> [batch]: link the vault's NIGHT to the agent's Midnight DUST address (mn_dust_preprod1... or hex). */
+  async "dust-link"(c, [name, dust, batch]) {
+    if (!name || !dust) throw new Error("usage: dust-link <name> <dustAddress> [batch]");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `${name}'s NIGHT linked to DUST address ${dust}`, await send(c, await link.link(await ownerWallet(c), dust)));
+    const r = await link.link(await ownerWallet(c), dust, batchOf(batch));
+    logTx(d, `${name}'s NIGHT linked to DUST address ${dust}`, await send(c, r.built));
+    reportRotation(r.rotated, r.pending, name, "new");
   },
 
-  /** dust-move <name> <dustAddressHex>: move the link to another DUST address. */
-  async "dust-move"(c, [name, dust]) {
-    if (!name || !dust) throw new Error("usage: dust-move <name> <dustAddressHex>");
+  /** dust-move <name> <dustAddress> [batch]: move the link to another DUST address. */
+  async "dust-move"(c, [name, dust, batch]) {
+    if (!name || !dust) throw new Error("usage: dust-move <name> <dustAddress> [batch]");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `${name}'s DUST link moved to ${dust}`, await send(c, await link.move(await ownerWallet(c), dust)));
+    const r = await link.move(await ownerWallet(c), dust, batchOf(batch));
+    logTx(d, `${name}'s DUST link moved to ${dust}`, await send(c, r.built));
+    reportRotation(r.rotated, r.pending, name, "new");
   },
 
-  /** dust-remove <name>: remove the link; allowed while the fleet is frozen. */
-  async "dust-remove"(c, [name]) {
-    if (!name) throw new Error("usage: dust-remove <name>");
+  /** dust-rotate <name> [batch]: rotate NIGHT outputs made before the current link so they generate for it. */
+  async "dust-rotate"(c, [name, batch]) {
+    if (!name) throw new Error("usage: dust-rotate <name> [batch]");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    logTx(d, `${name}'s DUST link removed`, await send(c, await link.remove(await ownerWallet(c))));
+    const r = await link.rotate(await ownerWallet(c), batchOf(batch));
+    logTx(d, `${r.rotated} NIGHT output(s) of ${name} rotated under the current link`, await send(c, r.built));
+    reportRotation(r.rotated, r.pending, name, "current");
   },
 
-  /** dust-take <name>: the owner takes NIGHT back, a bounded number of outputs per run. */
-  async "dust-take"(c, [name]) {
-    if (!name) throw new Error("usage: dust-take <name>");
+  /** dust-remove <name> [txHash#index]: remove the link entry (one of several, by reference); allowed while frozen. */
+  async "dust-remove"(c, [name, ref]) {
+    if (!name) throw new Error("usage: dust-remove <name> [txHash#index]");
     const d = record(c);
     const link = new DustLink(c.input, vaultOf(c, d, name));
-    const { built, taken, left } = await link.takeNight(await ownerWallet(c));
+    logTx(d, `${name}'s DUST link entry removed`, await send(c, await link.remove(await ownerWallet(c), ref)));
+    const s = await link.status();
+    if (s.night.length > 0) {
+      console.log(
+        `The NIGHT here (${s.night.length} output(s)) keeps generating for the DUST address it was created under until taken back: ` +
+          `just dust-take ${name} until nothing is left, to finish the cut.`,
+      );
+    }
+  },
+
+  /** dust-take <name> [batch]: the owner takes NIGHT back, at most [batch] (default 10) outputs per run. */
+  async "dust-take"(c, [name, batch]) {
+    if (!name) throw new Error("usage: dust-take <name> [batch]");
+    const d = record(c);
+    const link = new DustLink(c.input, vaultOf(c, d, name));
+    const { built, taken, left } = await link.takeNight(await ownerWallet(c), batchOf(batch));
     logTx(d, `${taken} output(s) taken back from ${name}'s NIGHT address`, await send(c, built));
-    if (left > 0) console.log(`${left} more output(s) there: run dust-take again`);
+    if (left > 0) console.log(`${left} more output(s) there: run dust-take again (a smaller batch if a transaction is too large)`);
   },
 
   /** dust-status <name>: the NIGHT the link holds and the entries naming it. */
@@ -567,12 +589,22 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const link = new DustLink(c.input, vaultOf(c, record(c), name));
     const s = await link.status();
     console.log(`DUST link ${link.hash}\nNIGHT address: ${s.nightAddress}`);
-    console.log(`  ${s.night} NIGHT (${link.nightUnit}) in ${s.nightOutputs} output(s)${s.otherOutputs > 0 ? `; ${s.otherOutputs} other output(s) without NIGHT` : ""}`);
-    if (s.linked.length === 0) console.log("Not linked: no entry with the mapping's auth token names this link.");
-    for (const e of s.linked) console.log(`Linked to DUST address ${e.dustAddress} (${e.utxo.input.txHash}#${e.utxo.input.outputIndex})`);
-    for (const e of s.stray) {
-      console.log(`  Also names it, without the auth token, so Midnight ignores it: ${e.utxo.input.txHash}#${e.utxo.input.outputIndex}`);
+    console.log(`  ${formatNight(s.stars)} (${s.stars} Stars of ${link.nightUnit}) in ${s.night.length} output(s)${s.otherOutputs > 0 ? `; ${s.otherOutputs} other output(s) without NIGHT` : ""}`);
+    if (s.linked.length === 0) {
+      console.log("Not linked: no entry with the mapping's auth token names this link.");
+      if (s.night.length > 0) console.log("  NIGHT created under an earlier link still generates for it until taken back (dust-take).");
+    } else if (s.linked.length === 1) {
+      console.log(`Linked to DUST address ${dustAddressText(s.linked[0]!.dustAddress)} (${refOf(s.linked[0]!)})`);
+      console.log(
+        s.pending === 0
+          ? "  Every NIGHT output was created under this link."
+          : `  ${s.pending} NIGHT output(s) were created before this link and still generate for an earlier address (or none): just dust-rotate ${name}`,
+      );
+    } else {
+      console.log(`Conflict: ${s.linked.length} entries name this link, so Midnight ignores it until all but one are removed:`);
+      for (const e of s.linked) console.log(`  ${refOf(e)} -> ${dustAddressText(e.dustAddress)}  (just dust-remove ${name} ${refOf(e)})`);
     }
+    for (const e of s.stray) console.log(`  Also names it, without the auth token, so Midnight ignores it: ${refOf(e)}`);
   },
 
   /** fee-propose <rateBps> <floorLovelace>: the protocol proposes a new fee. */
@@ -626,6 +658,24 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     }
   },
 };
+
+/** A batch size argument: a positive whole number of outputs, or the default. */
+function batchOf(arg: string | undefined): { maxInputs?: number } {
+  if (arg === undefined) return {};
+  if (!/^[1-9][0-9]*$/.test(arg)) throw new Error(`A batch is a positive whole number of outputs; got "${arg}"`);
+  return { maxInputs: Number(arg) };
+}
+
+/** Say how much of the NIGHT now generates under the link, and what is left to rotate. */
+function reportRotation(rotated: number, pending: number, name: string, which: "new" | "current"): void {
+  if (pending === 0) {
+    console.log(`All NIGHT here now generates for the ${which} DUST address (${rotated} output(s) rotated).`);
+  } else {
+    console.log(
+      `Partial: ${rotated} output(s) rotated; ${pending} more still generate for the earlier address (or none). Run just dust-rotate ${name} until none are left.`,
+    );
+  }
+}
 
 async function main(): Promise<void> {
   const [cmd = "status", ...args] = process.argv.slice(2);
