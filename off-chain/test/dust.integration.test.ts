@@ -9,7 +9,9 @@
 // outputs rotated under the link). A move with a batch of one leaves an
 // older output marked as still generating for the old address until a
 // rotation; a second live entry is reported as a conflict, blocks a move and
-// is removed by reference; the owner freezes the fleet, removes the link
+// is removed by reference, and that removal re-creates the NIGHT deposited
+// during the conflict, which had no single recipient; NIGHT locked with only
+// a datum hash is counted apart, as this client cannot spend it; the owner freezes the fleet, removes the link
 // while frozen (the NIGHT stays, under no link, until taken back) and takes
 // the NIGHT back one output per transaction. A DUST key Midnight's node would
 // skip is refused before anything is built. The node refuses, for a failing
@@ -28,7 +30,9 @@ import {
   deserializeAddress,
   ForgeScript,
   type MeshWallet,
+  mConStr0,
   mint,
+  output,
   resolveScriptHash,
   TxBuilder,
   YaciProvider,
@@ -226,13 +230,25 @@ const NIGHT_NAME = "4e49474854";
       // the owner clears it by reference ----------------------------------------
       const second = await attack.link(owner.wallet, DUST_A, {}, { unchecked: true, noRotation: true });
       await submit(provider, second.built);
+      const duringConflict = await link.depositNight(owner.wallet, 3n);
+      await submit(provider, duringConflict);
       const conflict = await link.status();
       expect(conflict.linked.length, "two live entries").toBe(2);
       expect(conflict.pending, "no single link to rotate under").toBe(0);
       await expect(link.move(owner.wallet, DUST_A)).rejects.toThrow(/ambiguous/);
       const extra = conflict.linked.find((e) => e.utxo.input.txHash === second.built.txHash)!;
-      await submit(provider, await link.remove(owner.wallet, refOf(extra)));
+      // Review finding recover-outputs-created-during-conflict: the 3 Stars
+      // were made while two entries stood, so Midnight recorded no recipient
+      // for them; ending the conflict re-creates them, and only them.
+      const resolved = await link.remove(owner.wallet, refOf(extra));
+      expect([resolved.rotated, resolved.pending], "the output made during the conflict is re-created").toEqual([1, 0]);
+      await submit(provider, resolved.built);
       expect((await link.linked()).map((e) => e.dustAddress), "the original entry stays").toEqual([DUST_B_BYTES]);
+      const afterConflict = await link.status();
+      expect(
+        afterConflict.night.map((n) => [n.stars, n.utxo.input.txHash === resolved.built.txHash, n.current]),
+        "the 3 Stars now come from the removal, under the remaining link; the 1,005 Stars were made before the conflict",
+      ).toEqual([[1005n, false, true], [3n, true, true]]);
 
       // --- freeze: no new link or move; removal and NIGHT stay the owner's ---
       const freeze = await fleet.proposeFreeze();
@@ -242,7 +258,7 @@ const NIGHT_NAME = "4e49474854";
       expect((await fleet.read()).frozen).toBe(true);
       await expect(link.move(owner.wallet, DUST_A)).rejects.toThrow(/frozen/);
       await refused("a move while the fleet is frozen", async () => (await attack.move(owner.wallet, DUST_A, {}, { unchecked: true })).built, owner.wallet);
-      await refused("a removal signed by the agent", () => attack.remove(agent.wallet, undefined, { signer: agent.keyHash }), agent.wallet);
+      await refused("a removal signed by the agent", async () => (await attack.remove(agent.wallet, undefined, { signer: agent.keyHash })).built, agent.wallet);
 
       // Other registrations may share the mapping address on this devnet, so
       // the burn is read as this link's entry gone and one token fewer there.
@@ -252,33 +268,41 @@ const NIGHT_NAME = "4e49474854";
           .filter((a) => a.unit === link.mappingHash)
           .reduce((n, a) => n + BigInt(a.quantity), 0n);
       const tokensBefore = await tokensAtMapping();
-      const removal = await link.remove(owner.wallet);
+      const removal = (await link.remove(owner.wallet)).built;
       await submit(provider, removal);
       expect(await link.entries(), "no entry names the link").toEqual([]);
       expect(await tokensAtMapping(), "one auth token fewer at the mapping").toBe(tokensBefore - 1n);
       const removalOutputs = (await provider.fetchUTxOs(removal.txHash)).flatMap((u) => u.output.amount);
       expect(removalOutputs.filter((a) => a.unit === link.mappingHash), "the removal keeps no auth token").toEqual([]);
       const cut = await link.status();
-      expect([cut.stars, cut.night.map((n) => n.current)], "the NIGHT is still there, under no single link, until taken back").toEqual([1005n, [null]]);
+      expect([cut.stars, cut.night.map((n) => n.current)], "the NIGHT is still there, under no single link, until taken back").toEqual([1008n, [null, null]]);
 
       await refused("a link while the fleet is frozen", async () => (await attack.link(owner.wallet, DUST_A, {}, { unchecked: true })).built, owner.wallet);
       await expect(link.link(owner.wallet, DUST_A)).rejects.toThrow(/frozen/);
 
       // --- taking the NIGHT back ends its generation: bounded and repeatable --
       await refused("the agent taking the NIGHT", async () => (await attack.takeNight(agent.wallet, {}, { signer: agent.keyHash })).built, agent.wallet);
-      await submit(provider, await link.depositNight(owner.wallet, 7n));
-      const first = await link.takeNight(owner.wallet, { maxInputs: 1 });
-      expect([first.taken, first.left]).toEqual([1, 1]);
+      await submit(provider, await link.depositNight(owner.wallet, 3n));
+      // Review finding report-unspendable-night: 1 Star sent with only a
+      // datum hash, which this client cannot spend, is counted on its own.
+      await submit(provider, await new TxBuilder({ network, provider }).build(
+        [output({ address: link.nightAddress, value: [{ unit: nightUnit, quantity: "1" }], datum: { type: "hash", data: mConStr0([]) } })],
+        { payer: owner.wallet },
+      ));
+      expect((await link.status()).hashOnly, "the datum-hash output is counted apart").toEqual({ outputs: 1, stars: 1n });
+      const first = await link.takeNight(owner.wallet, { maxInputs: 2 });
+      expect([first.taken, first.left, first.hashOnly]).toEqual([2, 1, 1]);
       await submit(provider, first.built);
       const last = await link.takeNight(owner.wallet, { maxInputs: 1 });
-      expect([last.taken, last.left]).toEqual([1, 0]);
+      expect([last.taken, last.left, last.hashOnly]).toEqual([1, 0, 1]);
       await submit(provider, last.built);
       expect(await stars()).toBe(0n);
+      await expect(link.takeNight(owner.wallet), "the datum-hash output is named, not reported as nothing").rejects.toThrow(/datum hash/);
       const ownerNight = (await provider.fetchAddressUTxOs(owner.address))
         .flatMap((u) => u.output.amount)
         .filter((a) => a.unit === nightUnit)
         .reduce((s, a) => s + BigInt(a.quantity), 0n);
-      expect(ownerNight, "every Star of NIGHT is back with the owner").toBe(1012n);
+      expect(ownerNight, "every Star the client can spend is back with the owner; 1 stays under its datum hash").toBe(1011n);
     },
     900_000,
   );

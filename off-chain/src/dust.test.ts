@@ -5,11 +5,11 @@
 
 import { readFileSync } from "node:fs";
 
-import { applyCborEncoding, type IFetcher, mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
+import { applyCborEncoding, type IFetcher, KoiosProvider, mConStr0, mConStr1, resolveScriptHash, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { contextOf, parseDeployment } from "./deployment.js";
-import { decodeMappingDatum, DustLink, midnightMappingScript, mintTestNight } from "./dust.js";
+import { decodeMappingDatum, DustLink, midnightMappingScript, mintTestNight, readAddressUTxOs } from "./dust.js";
 import { bech32mEncode, dustAddressText, dustKeyBytes, formatNight } from "./dust-key.js";
 import { TEST_CNIGHT_PREPROD_CODE } from "./midnight-mapping.js";
 import { Vault } from "./vault.js";
@@ -73,6 +73,16 @@ describe("Midnight DUST link", () => {
     const payer = {} as never;
     await expect(mintTestNight({ provider, network: "preview" }, payer, 1_000_000n)).rejects.toThrow(/preprod only/);
     await expect(mintTestNight({ provider, network: "mainnet" }, payer, 1_000_000n)).rejects.toThrow(/preprod only/);
+  });
+
+  // Review finding koios-empty-is-not-unregistered: Mesh's Koios provider
+  // answers [] when its request fails, which would read as "no link yet".
+  it("refuses to read an address the provider could not reach as empty", async () => {
+    const down = new KoiosProvider("preprod");
+    (down as unknown as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL = "http://127.0.0.1:9/koios/api/v1";
+    const mappingAddress = "addr_test1wplxjzranravtp574s2wz00md7vz9rzpucu252je68u9a8qzjheng";
+    expect(await down.fetchAddressUTxOs(mappingAddress), "Mesh's own read hides the failure").toEqual([]);
+    await expect(readAddressUTxOs(down, mappingAddress)).rejects.toThrow(/Could not read/);
   });
 
   it("takes a DUST address Midnight's node accepts, as hex or bech32m", () => {

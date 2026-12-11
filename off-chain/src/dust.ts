@@ -4,6 +4,7 @@ import {
   type BuiltTx,
   deserializeDatum,
   guard,
+  type IFetcher,
   mConStr0,
   mConStr1,
   mint,
@@ -14,6 +15,7 @@ import {
   resolveScriptHash,
   scriptAddress,
   serializeAddressObj,
+  serializeRewardAddress,
   spend,
   TxBuilder,
   type TxWallet,
@@ -151,12 +153,47 @@ export function mappingSnapshot(utxos: UTxO[], mappingHash: string): MappingSnap
   return byScript;
 }
 
+/**
+ * An address's outputs, or an error when the provider could not read them.
+ * Mesh's Koios, Blockfrost and Yaci providers all answer [] when a request
+ * fails, which would read as "no entry" or "no NIGHT" and let a duplicate
+ * link through; so an empty answer is confirmed by a request that throws on
+ * failure before anything is decided from it.
+ */
+export async function readAddressUTxOs(provider: IFetcher, address: string): Promise<UTxO[]> {
+  const utxos = await provider.fetchAddressUTxOs(address);
+  if (utxos.length > 0) return utxos;
+  const p = provider as unknown as {
+    _axiosInstance?: { defaults?: { baseURL?: string } };
+    post(url: string, body: unknown): Promise<unknown>;
+    get(url: string): Promise<unknown>;
+  };
+  // Koios reads addresses by POST; Blockfrost, Demeter and Yaci Store by GET.
+  const koios = String(p._axiosInstance?.defaults?.baseURL ?? "").includes("koios");
+  let held: number;
+  try {
+    if (koios) {
+      const info = (await p.post("address_info", { _addresses: [address] })) as { utxo_set?: unknown[] }[];
+      held = info.reduce((n, i) => n + (i.utxo_set?.length ?? 0), 0);
+    } else {
+      const page = await p.get(`addresses/${address}/utxos?page=1`);
+      held = Array.isArray(page) ? page.length : Number.NaN;
+    }
+  } catch (e) {
+    // Blockfrost answers 404 for an address that has never held anything.
+    if (!koios && String(e).includes('"status":404')) return [];
+    throw new Error(`Could not read ${address} from the chain provider, so nothing is decided from it: ${String(e).slice(0, 200)}`);
+  }
+  if (held !== 0) throw new Error(`The chain provider gave two different answers for ${address}; try again`);
+  return [];
+}
+
 /** One read of the mapping address, decoded, for every vault's link on the network. */
 export async function readMappingSnapshot(input: ChainInput): Promise<MappingSnapshot> {
   dustNetworkOf(input);
   const m = midnightMappingScript();
   const hash = resolveScriptHash(m.code, m.version);
-  const utxos = await input.provider.fetchAddressUTxOs(serializeAddressObj(scriptAddress(hash), 0));
+  const utxos = await readAddressUTxOs(input.provider, serializeAddressObj(scriptAddress(hash), 0));
   return mappingSnapshot(utxos, hash);
 }
 
@@ -207,6 +244,12 @@ export type DustLinkStatus = {
   night: NightOutput[];
   /** Outputs there holding no NIGHT: the owner's to take back, never counted. */
   otherOutputs: number;
+  /**
+   * Outputs locked with only a datum hash, which this client cannot spend:
+   * their NIGHT still generates for whatever was registered when they were
+   * made, and neither a rotation nor dust-take reaches it.
+   */
+  hashOnly: { outputs: number; stars: bigint };
   /** Entries with the mapping's auth token. Exactly one is a link; two or more are a conflict Midnight ignores. */
   linked: DustEntry[];
   /** Entries naming the link without the token, which Midnight ignores. */
@@ -222,6 +265,8 @@ export type DustChange = {
   rotated: number;
   /** NIGHT outputs it leaves as they were: they keep their earlier recipient until rotated. */
   pending: number;
+  /** References of the outputs it leaves, for a targeted rotation. */
+  left?: string[];
 };
 
 /** The position of a transaction on chain, for ordering outputs against the link's own transaction. */
@@ -284,6 +329,11 @@ export class DustLink {
     return serializeAddressObj(scriptAddress(this.hash, this.hash, true), 0);
   }
 
+  /** The link's reward address (stake_test1...): the credential Midnight registers, as its indexer names it. */
+  get rewardAddress(): string {
+    return serializeRewardAddress(this.hash, true, 0) as string;
+  }
+
   get mappingAddress(): string {
     return serializeAddressObj(scriptAddress(this.mappingHash), 0);
   }
@@ -323,19 +373,30 @@ export class DustLink {
     return BigInt(u.output.amount.find((a) => a.unit === this.nightUnit)?.quantity ?? "0");
   }
 
-  /** The outputs at the NIGHT address this client can spend (no datum, or an inline one), those with the most NIGHT first. */
-  async spendable(): Promise<UTxO[]> {
-    const all = await this.input.provider.fetchAddressUTxOs(this.nightAddress);
-    return all
-      .filter((u) => u.output.dataHash === undefined || u.output.plutusData !== undefined)
+  /**
+   * Everything at the NIGHT address: the outputs this client can spend (no
+   * datum, or an inline one), those with the most NIGHT first, and those
+   * locked with only a datum hash, which it cannot.
+   */
+  async holdings(): Promise<{ spendable: UTxO[]; hashOnly: UTxO[] }> {
+    const all = await readAddressUTxOs(this.input.provider, this.nightAddress);
+    const hashOnly = all.filter((u) => u.output.dataHash !== undefined && u.output.plutusData === undefined);
+    const spendable = all
+      .filter((u) => !hashOnly.includes(u))
       .map((u) => ({ ...u, output: { ...u.output, dataHash: undefined } }))
       .sort((x, y) => (this.starsOf(y) > this.starsOf(x) ? 1 : this.starsOf(y) < this.starsOf(x) ? -1 : 0));
+    return { spendable, hashOnly };
+  }
+
+  /** The outputs at the NIGHT address this client can spend, those with the most NIGHT first. */
+  async spendable(): Promise<UTxO[]> {
+    return (await this.holdings()).spendable;
   }
 
   /** The entries at the mapping validator naming this link; pass a snapshot to reuse one read of its address. */
   async entries(snapshot?: MappingSnapshot): Promise<DustEntry[]> {
     if (snapshot) return snapshot.get(this.hash) ?? [];
-    const utxos = await this.input.provider.fetchAddressUTxOs(this.mappingAddress);
+    const utxos = await readAddressUTxOs(this.input.provider, this.mappingAddress);
     return mappingSnapshot(utxos, this.mappingHash).get(this.hash) ?? [];
   }
 
@@ -354,9 +415,11 @@ export class DustLink {
   }
 
   /** The NIGHT outputs, each marked against the single current link when there is one. */
-  async nightOutputs(snapshot?: MappingSnapshot): Promise<{ night: NightOutput[]; others: UTxO[]; linked: DustEntry[] }> {
+  async nightOutputs(
+    snapshot?: MappingSnapshot,
+  ): Promise<{ night: NightOutput[]; others: UTxO[]; hashOnly: UTxO[]; linked: DustEntry[] }> {
     const linked = await this.linked(snapshot);
-    const all = await this.spendable();
+    const { spendable: all, hashOnly } = await this.holdings();
     const cache = new Map<string, ChainPosition>();
     const link = linked.length === 1 ? await this.position(linked[0]!.utxo.input.txHash, cache) : null;
     const night: NightOutput[] = [];
@@ -370,18 +433,19 @@ export class DustLink {
       }
       night.push({ utxo: u, stars, current });
     }
-    return { night, others: all.filter((u) => this.starsOf(u) === 0n), linked };
+    return { night, others: all.filter((u) => this.starsOf(u) === 0n), hashOnly, linked };
   }
 
   /** What the link holds and names now; pass a snapshot to reuse one read of the mapping address. */
   async status(snapshot?: MappingSnapshot): Promise<DustLinkStatus> {
     const entries = await this.entries(snapshot);
-    const { night, others, linked } = await this.nightOutputs(snapshot);
+    const { night, others, hashOnly, linked } = await this.nightOutputs(snapshot);
     return {
       nightAddress: this.nightAddress,
       stars: night.reduce((s, n) => s + n.stars, 0n),
       night,
       otherOutputs: others.length,
+      hashOnly: { outputs: hashOnly.length, stars: hashOnly.reduce((s, u) => s + this.starsOf(u), 0n) },
       linked,
       stray: entries.filter((e) => !e.authentic),
       pending: night.filter((n) => n.current === false).length,
@@ -518,18 +582,25 @@ export class DustLink {
   /**
    * Rotate NIGHT outputs created before the current link, up to a batch, so
    * they generate for the current DUST address. Owner only; repeat while
-   * `pending` is above 0.
+   * `pending` is above 0. `refs` ("txHash#index") rotates exactly those
+   * outputs instead, whatever their marking: the outputs a conflict left
+   * without a single recipient look current once it is resolved.
    */
-  async rotate(ownerWallet: TxWallet, b: DustBatch = {}): Promise<DustChange> {
+  async rotate(ownerWallet: TxWallet, b: DustBatch = {}, refs: string[] = []): Promise<DustChange> {
     await this.onlyEntry();
-    const stale = (await this.nightOutputs()).night.filter((n) => n.current === false);
+    const night = (await this.nightOutputs()).night;
+    const refOfOutput = (n: NightOutput) => `${n.utxo.input.txHash}#${n.utxo.input.outputIndex}`;
+    for (const r of refs) {
+      if (!night.some((n) => refOfOutput(n) === r)) throw new Error(`No NIGHT output ${r} at ${this.nightAddress}`);
+    }
+    const stale = refs.length > 0 ? night.filter((n) => refs.includes(refOfOutput(n))) : night.filter((n) => n.current === false);
     if (stale.length === 0) throw new Error("Every NIGHT output was created under the current link: nothing to rotate");
     const take = stale.slice(0, batchSize(b)).map((n) => n.utxo);
     const built = await this.builder().build(
       [this.rotateParts(take), guard.pubKey({ keyHash: this.vault.deployment.owner })],
       { payer: ownerWallet },
     );
-    return { built, rotated: take.length, pending: stale.length - take.length };
+    return { built, rotated: take.length, pending: stale.length - take.length, left: stale.slice(take.length).map(refOfOutput) };
   }
 
   /**
@@ -539,26 +610,47 @@ export class DustLink {
    * on. NIGHT outputs already here keep generating for the removed address
    * until taken back. `entryRef` ("txHash#index") picks one entry when several
    * conflict.
+   *
+   * Removing one of two conflicting entries leaves a single link, but NIGHT
+   * created while both stood had no single recipient on Midnight, and is
+   * newer than either entry, so it would look current. Such a removal also
+   * rotates those outputs, up to a batch; `left` names the rest for
+   * `rotate(owner, batch, refs)`.
    */
-  async remove(ownerWallet: TxWallet, entryRef?: string, o: DustLinkOverrides = {}): Promise<BuiltTx> {
+  async remove(ownerWallet: TxWallet, entryRef?: string, o: DustLinkOverrides = {}, b: DustBatch = {}): Promise<DustChange> {
     this.overrides(o);
     let entry: DustEntry;
+    let uncertain: NightOutput[] = [];
     if (entryRef !== undefined) {
-      const found = (await this.linked()).find((e) => refOf(e) === entryRef);
+      const linked = await this.linked();
+      const found = linked.find((e) => refOf(e) === entryRef);
       if (!found) throw new Error(`No linked entry ${entryRef} names this link`);
       entry = found;
+      if (linked.length === 2 && !o.noRotation) {
+        const cache = new Map<string, ChainPosition>();
+        const [a, c] = await Promise.all(linked.map((e) => this.position(e.utxo.input.txHash, cache)));
+        const start = a!.slot > c!.slot || (a!.slot === c!.slot && a!.index > c!.index) ? a! : c!;
+        for (const n of (await this.nightOutputs()).night) {
+          const p = await this.position(n.utxo.input.txHash, cache);
+          if (p.slot > start.slot || (p.slot === start.slot && p.index >= start.index)) uncertain.push(n);
+        }
+      }
     } else {
       entry = await this.onlyEntry();
     }
-    return this.builder().build(
+    const take = uncertain.slice(0, batchSize(b));
+    const built = await this.builder().build(
       [
         spend.plutus({ utxo: entry.utxo, script: this.mapping, redeemer: { data: mConStr0([]) } }),
         mint.plutus({ script: this.mapping, redeemer: { data: mConStr1([]) }, assets: { "": -1n } }),
         this.withdrawPart(),
         guard.pubKey({ keyHash: o.signer ?? this.vault.deployment.owner }),
+        this.rotateParts(take.map((n) => n.utxo)),
       ],
       { payer: ownerWallet },
     );
+    const left = uncertain.slice(take.length).map((n) => `${n.utxo.input.txHash}#${n.utxo.input.outputIndex}`);
+    return { built, rotated: take.length, pending: left.length, left };
   }
 
   /**
@@ -567,10 +659,19 @@ export class DustLink {
    * only, frozen or not, and with the vault closed. Repeat while `left` is
    * above 0; pass a smaller batch when one does not fit a transaction.
    */
-  async takeNight(ownerWallet: TxWallet, b: DustBatch = {}, o: DustLinkOverrides = {}): Promise<{ built: BuiltTx; taken: number; left: number }> {
+  async takeNight(
+    ownerWallet: TxWallet,
+    b: DustBatch = {},
+    o: DustLinkOverrides = {},
+  ): Promise<{ built: BuiltTx; taken: number; left: number; hashOnly: number }> {
     this.overrides(o);
-    const all = await this.spendable();
-    if (all.length === 0) throw new Error(`Nothing to take back at ${this.nightAddress}`);
+    const { spendable: all, hashOnly } = await this.holdings();
+    if (all.length === 0) {
+      throw new Error(
+        `Nothing this client can take back at ${this.nightAddress}` +
+          (hashOnly.length > 0 ? `; ${hashOnly.length} output(s) locked with only a datum hash stay there and keep generating` : ""),
+      );
+    }
     const take = all.slice(0, batchSize(b));
     const built = await this.builder().build(
       [
@@ -579,7 +680,7 @@ export class DustLink {
       ],
       { payer: ownerWallet },
     );
-    return { built, taken: take.length, left: all.length - take.length };
+    return { built, taken: take.length, left: all.length - take.length, hashOnly: hashOnly.length };
   }
 }
 

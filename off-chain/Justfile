@@ -126,32 +126,43 @@ drip-status name: _ready
 # before the current link, remove an entry (one of several by txHash#index),
 # take the NIGHT back, and show what it holds and names. Rotating and taking
 # back spend at most [batch] outputs per run (default 10): repeat until done.
+# Arguments reach the CLI as they are, never as shell source, so an address
+# or reference cannot run anything before the CLI checks it.
+[positional-arguments]
 dust-init name: _ready
-    npx tsx src/cli.ts dust-init {{name}}
+    npx tsx src/cli.ts dust-init "$@"
 
+[positional-arguments]
 dust-mint stars: _ready
-    npx tsx src/cli.ts dust-mint {{stars}}
+    npx tsx src/cli.ts dust-mint "$@"
 
+[positional-arguments]
 dust-night name stars: _ready
-    npx tsx src/cli.ts dust-night {{name}} {{stars}}
+    npx tsx src/cli.ts dust-night "$@"
 
+[positional-arguments]
 dust-link name dust batch="": _ready
-    npx tsx src/cli.ts dust-link {{name}} {{dust}} {{batch}}
+    npx tsx src/cli.ts dust-link "$@"
 
+[positional-arguments]
 dust-move name dust batch="": _ready
-    npx tsx src/cli.ts dust-move {{name}} {{dust}} {{batch}}
+    npx tsx src/cli.ts dust-move "$@"
 
-dust-rotate name batch="": _ready
-    npx tsx src/cli.ts dust-rotate {{name}} {{batch}}
+[positional-arguments]
+dust-rotate name batch="" *refs: _ready
+    npx tsx src/cli.ts dust-rotate "$@"
 
-dust-remove name ref="": _ready
-    npx tsx src/cli.ts dust-remove {{name}} {{ref}}
+[positional-arguments]
+dust-remove name ref="" batch="": _ready
+    npx tsx src/cli.ts dust-remove "$@"
 
+[positional-arguments]
 dust-take name batch="": _ready
-    npx tsx src/cli.ts dust-take {{name}} {{batch}}
+    npx tsx src/cli.ts dust-take "$@"
 
+[positional-arguments]
 dust-status name: _ready
-    npx tsx src/cli.ts dust-status {{name}}
+    npx tsx src/cli.ts dust-status "$@"
 
 try name ada flag="": _ready
     npx tsx src/cli.ts try {{name}} {{ada}} {{flag}}
