@@ -31,6 +31,12 @@ describe("reading a vault's NFT output", () => {
     await expect(findNftUtxo(down, VAULT, NFT)).rejects.toThrow(/Could not read addr_test1wr4pwc9q/);
   });
 
+  it("fails when the confirming answer is not a listing of this address", async () => {
+    // address_utxos answers nothing; address_info answers 200 with a row that has no utxo_set.
+    const malformed = koios((url) => (url.endsWith("address_info") ? [{ address: VAULT, utxo_set: null }] : []));
+    await expect(findNftUtxo(malformed, VAULT, NFT)).rejects.toThrow(/not an address listing/);
+  });
+
   it("reads a vault whose address the provider confirms empty as gone", async () => {
     const empty = koios(() => []);
     await expect(findNftUtxo(empty, VAULT, NFT)).resolves.toBeUndefined();

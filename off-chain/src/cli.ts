@@ -396,8 +396,13 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
       console.log(`Above the co-sign amount: waiting for the owner (just cosign ${r.pending.id})`);
       return;
     }
-    await waitForRefill(c.provider, r.txHash, vault);
     logTx(d, `agent ${name} refill ${showBudget(vault.deployment, r.amount)}`, r.txHash);
+    try {
+      await waitForRefill(c.provider, r.txHash, vault);
+    } catch (err) {
+      // Recorded above: the refill was sent and may still land.
+      throw new Error(`Refill ${r.txHash} was sent but not seen in a block in time; do not refill again before it shows (${(err as Error).message})`);
+    }
   },
 
   /** pay <name> <to> <amount>: pay a seller from the agent's float (refilling it first if short). */
@@ -409,6 +414,10 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     if (r.status === "needs-cosign") {
       console.log(`The float is short and its refill needs the owner: just cosign ${r.pending.id}, then pay again`);
       return;
+    }
+    if (r.status === "refill-unconfirmed") {
+      logTx(d, `agent ${name} refill (automatic)`, r.refill.txHash);
+      throw new Error(`Refill ${r.refill.txHash} was sent but not seen in a block in time, so nothing was paid; do not pay again before it shows (${r.reason})`);
     }
     if (r.refill?.status === "submitted") logTx(d, `agent ${name} refill (automatic)`, r.refill.txHash);
     await waitForTx(c.provider, r.txHash);

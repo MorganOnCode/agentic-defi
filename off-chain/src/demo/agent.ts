@@ -75,6 +75,10 @@ for (let i = 1; i <= Number(callsArg); i++) {
     console.log(`  the refill needs the owner's co-sign: queued ${payment.pending.id}; stopping`);
     break;
   }
+  if (payment.status === "refill-unconfirmed") {
+    console.log(`  refill ${payment.refill.txHash} was sent but not seen in a block in time, so nothing was paid; stopping`);
+    break;
+  }
   if (payment.refill?.status === "submitted") {
     console.log(`  refilled the float from the vault: ${payment.refill.txHash}`);
   }

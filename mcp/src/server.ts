@@ -28,7 +28,13 @@ function refillView(r: RefillResult) {
     : { status: "needs-cosign", pendingId: r.pending.id, note: "Above the co-sign amount: the owner must approve this refill before it is sent." };
 }
 
+const UNCONFIRMED =
+  "The refill was sent but was not seen in a block in time. Do not refill or pay again: check vault_budget later; once the refill shows, pay.";
+
 function payView(r: PayResult) {
+  if (r.status === "refill-unconfirmed") {
+    return { status: "refill-unconfirmed", refill: { ...refillView(r.refill), ready: "unknown" }, note: UNCONFIRMED, reason: r.reason };
+  }
   return r.status === "paid"
     ? { status: "paid", txHash: r.txHash, refill: r.refill ? refillView(r.refill) : undefined }
     : {
@@ -91,7 +97,13 @@ export function vaultServer(
         // The refill pays its network fee from the float: until it is in a
         // block, a vault_pay built from the float can pick the same input and
         // the ledger refuses one of them, and vault_budget reads the old state.
-        if (r.status === "submitted") await wait(r.txHash);
+        if (r.status === "submitted") {
+          try {
+            await wait(r.txHash);
+          } catch (err) {
+            return { ...refillView(r), ready: "unknown", note: UNCONFIRMED, reason: err instanceof Error ? err.message : String(err) };
+          }
+        }
         return refillView(r);
       }),
   );

@@ -116,7 +116,9 @@ export type RefillResult =
 
 export type PayResult =
   | { status: "paid"; txHash: string; refill?: RefillResult }
-  | { status: "needs-cosign"; pending: PendingCosign };
+  | { status: "needs-cosign"; pending: PendingCosign }
+  /** The refill was sent but not seen landed in time: no payment was sent. */
+  | { status: "refill-unconfirmed"; refill: Extract<RefillResult, { status: "submitted" }>; reason: string };
 
 /** What a vault's float holds: the budget asset and lovelace. */
 export async function floatHoldings(vault: Vault): Promise<{ budget: bigint; lovelace: bigint }> {
@@ -296,7 +298,14 @@ export class AgentClient {
         want += refillable(still);
       }
       if (refill.status === "needs-cosign") return { status: "needs-cosign", pending: refill.pending };
-      await wait(refill.txHash);
+      try {
+        await wait(refill.txHash);
+      } catch (err) {
+        // The refill may still land: a payment now could spend the input it
+        // spent, and a second refill would pay the fee twice. Hand back its
+        // receipt and send nothing more.
+        return { status: "refill-unconfirmed", refill, reason: err instanceof Error ? err.message : String(err) };
+      }
     }
     const built: BuiltTx = await builder().build(payParts, { payer: this.wallet });
     await built.sign();

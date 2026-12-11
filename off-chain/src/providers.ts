@@ -24,20 +24,38 @@ export async function readAddressUTxOs(provider: IFetcher, address: string): Pro
   };
   // Koios reads addresses by POST; Blockfrost, Demeter and Yaci Store by GET.
   const koios = String(p._axiosInstance?.defaults?.baseURL ?? "").includes("koios");
-  let held: number;
+  // Only an answer that is about this address and well formed can say it is
+  // empty; anything else is a failed read.
+  let held = Number.NaN;
   try {
     if (koios) {
-      const info = (await p.post("address_info", { _addresses: [address] })) as { utxo_set?: unknown[] }[];
-      held = info.reduce((n, i) => n + (i.utxo_set?.length ?? 0), 0);
+      // Koios lists nothing for an address that has never held anything.
+      const info = await p.post("address_info", { _addresses: [address] });
+      if (Array.isArray(info) && info.every((i) => i?.address === address && Array.isArray(i.utxo_set))) {
+        held = info.reduce((n: number, i: { utxo_set: unknown[] }) => n + i.utxo_set.length, 0);
+      }
     } else {
       const page = await p.get(`addresses/${address}/utxos?page=1`);
-      held = Array.isArray(page) ? page.length : Number.NaN;
+      if (Array.isArray(page) && page.every((u) => u?.address === address)) held = page.length;
     }
   } catch (e) {
     // Blockfrost answers 404 for an address that has never held anything.
-    if (!koios && String(e).includes('"status":404')) return [];
+    if (!koios && httpStatusOf(e) === 404) return [];
     throw new Error(`Could not read ${address} from the chain provider, so nothing is decided from it: ${String(e).slice(0, 200)}`);
   }
+  if (Number.isNaN(held)) throw new Error(`Could not read ${address} from the chain provider: its answer was not an address listing`);
   if (held !== 0) throw new Error(`The chain provider gave two different answers for ${address}; try again`);
   return [];
+}
+
+/** The HTTP status of a Mesh provider's error, which carries it as JSON text: {"data":…,"status":404}. */
+function httpStatusOf(e: unknown): number | undefined {
+  const text = e instanceof Error ? e.message : typeof e === "string" ? e : undefined;
+  if (text === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(text) as { status?: unknown };
+    return typeof parsed.status === "number" ? parsed.status : undefined;
+  } catch {
+    return undefined;
+  }
 }
