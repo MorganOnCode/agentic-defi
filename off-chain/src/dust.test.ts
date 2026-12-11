@@ -85,6 +85,21 @@ describe("Midnight DUST link", () => {
     await expect(readAddressUTxOs(down, mappingAddress)).rejects.toThrow(/Could not read/);
   });
 
+  // Review finding strict-negative-provider-state: only Koios's documented
+  // empty replies count as an empty address; any other shape stops.
+  it("counts only a documented empty reply as an empty address", async () => {
+    const koios = (reply: unknown) => {
+      const p = new KoiosProvider("preprod");
+      Object.assign(p, { fetchAddressUTxOs: async () => [], post: async () => reply });
+      return p;
+    };
+    const address = "addr_test1xplfqw270q3hnghgmzmt7dy06hczpdzgasvsd4l8q2jjzsn7jqu4u7pr0x3w3k9khu6gl40syz6y3mqeqmt7wq49y9pqqtsuq8";
+    expect(await readAddressUTxOs(koios([]), address), "an address Koios has never seen").toEqual([]);
+    expect(await readAddressUTxOs(koios([{ address, utxo_set: [] }]), address), "an address with nothing left").toEqual([]);
+    await expect(readAddressUTxOs(koios([{ address, balance: "0" }]), address), "no utxo_set").rejects.toThrow(/not a readable empty answer/);
+    await expect(readAddressUTxOs(koios({ error: "rate limited" }), address), "not a list").rejects.toThrow(/not a readable empty answer/);
+  });
+
   it("takes a DUST address Midnight's node accepts, as hex or bech32m", () => {
     expect(dustKeyBytes(PREPROD_DUST_ADDRESS)).toBe(PREPROD_DUST_ADDRESS);
     expect(dustKeyBytes(PREPROD_BECH32M)).toBe(PREPROD_BECH32M_BYTES);

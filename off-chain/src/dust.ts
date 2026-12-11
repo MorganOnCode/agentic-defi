@@ -170,21 +170,21 @@ export async function readAddressUTxOs(provider: IFetcher, address: string): Pro
   };
   // Koios reads addresses by POST; Blockfrost, Demeter and Yaci Store by GET.
   const koios = String(p._axiosInstance?.defaults?.baseURL ?? "").includes("koios");
-  let held: number;
+  let reply: unknown;
   try {
-    if (koios) {
-      const info = (await p.post("address_info", { _addresses: [address] })) as { utxo_set?: unknown[] }[];
-      held = info.reduce((n, i) => n + (i.utxo_set?.length ?? 0), 0);
-    } else {
-      const page = await p.get(`addresses/${address}/utxos?page=1`);
-      held = Array.isArray(page) ? page.length : Number.NaN;
-    }
+    reply = koios ? await p.post("address_info", { _addresses: [address] }) : await p.get(`addresses/${address}/utxos?page=1`);
   } catch (e) {
     // Blockfrost answers 404 for an address that has never held anything.
     if (!koios && String(e).includes('"status":404')) return [];
     throw new Error(`Could not read ${address} from the chain provider, so nothing is decided from it: ${String(e).slice(0, 200)}`);
   }
-  if (held !== 0) throw new Error(`The chain provider gave two different answers for ${address}; try again`);
+  // Only the documented empty shapes count as empty: Koios's [] (an address
+  // never seen) or entries whose utxo_set is an empty list, and an empty page
+  // elsewhere. Anything else is a reply this client cannot read.
+  const empty = koios
+    ? Array.isArray(reply) && reply.every((i) => typeof i === "object" && i !== null && Array.isArray((i as { utxo_set?: unknown }).utxo_set) && (i as { utxo_set: unknown[] }).utxo_set.length === 0)
+    : Array.isArray(reply) && reply.length === 0;
+  if (!empty) throw new Error(`The chain provider's reply for ${address} is not a readable empty answer; nothing is decided from it`);
   return [];
 }
 
@@ -215,7 +215,11 @@ export type DustLinkOverrides = {
 export type DustBatch = {
   /** Spend at most this many NIGHT-address outputs (default MAX_NIGHT_INPUTS). */
   maxInputs?: number;
+  /** Spend exactly these NIGHT outputs ("txHash#index") and no other; refused if one is missing. */
+  only?: string[];
 };
+
+const outRef = (u: UTxO) => `${u.input.txHash}#${u.input.outputIndex}`;
 
 export type DustLinkOptions = {
   /** The NIGHT unit (policy id + asset name). Only a local devnet may name a stand-in; preprod counts test cNIGHT. */
@@ -501,6 +505,11 @@ export class DustLink {
   private async changeBatch(o: DustLinkOverrides, b: DustBatch): Promise<{ take: UTxO[]; pending: number }> {
     const night = (await this.nightOutputs()).night;
     if (o.noRotation) return { take: [], pending: night.length };
+    if (b.only) {
+      const take = b.only.map((r) => night.find((n) => outRef(n.utxo) === r)?.utxo ?? null);
+      if (take.some((u) => u === null)) throw new Error(`Not every named output holds NIGHT at ${this.nightAddress}: ${b.only.join(", ")}`);
+      return { take: take as UTxO[], pending: night.length - take.length };
+    }
     const take = night.slice(0, batchSize(b)).map((n) => n.utxo);
     return { take, pending: night.length - take.length };
   }
@@ -612,10 +621,14 @@ export class DustLink {
    * conflict.
    *
    * Removing one of two conflicting entries leaves a single link, but NIGHT
-   * created while both stood had no single recipient on Midnight, and is
-   * newer than either entry, so it would look current. Such a removal also
-   * rotates those outputs, up to a batch; `left` names the rest for
-   * `rotate(owner, batch, refs)`.
+   * created while more than one stood had no single recipient on Midnight
+   * and, being newer than the remaining entry, would look current to every
+   * later read. So that removal re-creates every NIGHT output made since the
+   * remaining entry (earlier entries may already be gone, so no narrower
+   * window is known), all in the same transaction; when they do not fit the
+   * batch it is refused, and the owner takes NIGHT back first (dust-take
+   * works during a conflict). Removing one of three or more leaves a
+   * conflict, so it moves no NIGHT.
    */
   async remove(ownerWallet: TxWallet, entryRef?: string, o: DustLinkOverrides = {}, b: DustBatch = {}): Promise<DustChange> {
     this.overrides(o);
@@ -628,17 +641,23 @@ export class DustLink {
       entry = found;
       if (linked.length === 2 && !o.noRotation) {
         const cache = new Map<string, ChainPosition>();
-        const [a, c] = await Promise.all(linked.map((e) => this.position(e.utxo.input.txHash, cache)));
-        const start = a!.slot > c!.slot || (a!.slot === c!.slot && a!.index > c!.index) ? a! : c!;
+        const survivor = linked.find((e) => e !== found)!;
+        const start = await this.position(survivor.utxo.input.txHash, cache);
         for (const n of (await this.nightOutputs()).night) {
           const p = await this.position(n.utxo.input.txHash, cache);
           if (p.slot > start.slot || (p.slot === start.slot && p.index >= start.index)) uncertain.push(n);
+        }
+        if (uncertain.length > batchSize(b)) {
+          throw new Error(
+            `${uncertain.length} NIGHT outputs were made during the conflict, more than one transaction of ${batchSize(b)} re-creates: ` +
+              "take NIGHT back first (dust-take), or pass a larger batch",
+          );
         }
       }
     } else {
       entry = await this.onlyEntry();
     }
-    const take = uncertain.slice(0, batchSize(b));
+    const take = uncertain;
     const built = await this.builder().build(
       [
         spend.plutus({ utxo: entry.utxo, script: this.mapping, redeemer: { data: mConStr0([]) } }),
@@ -649,8 +668,7 @@ export class DustLink {
       ],
       { payer: ownerWallet },
     );
-    const left = uncertain.slice(take.length).map((n) => `${n.utxo.input.txHash}#${n.utxo.input.outputIndex}`);
-    return { built, rotated: take.length, pending: left.length, left };
+    return { built, rotated: take.length, pending: 0 };
   }
 
   /**

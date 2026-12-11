@@ -239,16 +239,20 @@ const NIGHT_NAME = "4e49474854";
       const extra = conflict.linked.find((e) => e.utxo.input.txHash === second.built.txHash)!;
       // Review finding recover-outputs-created-during-conflict: the 3 Stars
       // were made while two entries stood, so Midnight recorded no recipient
-      // for them; ending the conflict re-creates them, and only them.
+      // for them. Ending the conflict re-creates every output made since the
+      // remaining entry, in the removal itself, so a later read finds nothing
+      // uncertain: the move's 1,000 Stars (made with that entry), the 5
+      // rotated after it and the 3, all merged into one output.
+      await expect(link.remove(owner.wallet, refOf(extra), {}, { maxInputs: 1 }), "too many to re-create in one batch").rejects.toThrow(/take NIGHT back first/);
       const resolved = await link.remove(owner.wallet, refOf(extra));
-      expect([resolved.rotated, resolved.pending], "the output made during the conflict is re-created").toEqual([1, 0]);
+      expect([resolved.rotated, resolved.pending], "every output made since the remaining entry is re-created").toEqual([3, 0]);
       await submit(provider, resolved.built);
       expect((await link.linked()).map((e) => e.dustAddress), "the original entry stays").toEqual([DUST_B_BYTES]);
       const afterConflict = await link.status();
       expect(
         afterConflict.night.map((n) => [n.stars, n.utxo.input.txHash === resolved.built.txHash, n.current]),
-        "the 3 Stars now come from the removal, under the remaining link; the 1,005 Stars were made before the conflict",
-      ).toEqual([[1005n, false, true], [3n, true, true]]);
+        "all 1,008 Stars now come from the removal, under the remaining link",
+      ).toEqual([[1008n, true, true]]);
 
       // --- freeze: no new link or move; removal and NIGHT stay the owner's ---
       const freeze = await fleet.proposeFreeze();
@@ -275,7 +279,7 @@ const NIGHT_NAME = "4e49474854";
       const removalOutputs = (await provider.fetchUTxOs(removal.txHash)).flatMap((u) => u.output.amount);
       expect(removalOutputs.filter((a) => a.unit === link.mappingHash), "the removal keeps no auth token").toEqual([]);
       const cut = await link.status();
-      expect([cut.stars, cut.night.map((n) => n.current)], "the NIGHT is still there, under no single link, until taken back").toEqual([1008n, [null, null]]);
+      expect([cut.stars, cut.night.map((n) => n.current)], "the NIGHT is still there, under no single link, until taken back").toEqual([1008n, [null]]);
 
       await refused("a link while the fleet is frozen", async () => (await attack.link(owner.wallet, DUST_A, {}, { unchecked: true })).built, owner.wallet);
       await expect(link.link(owner.wallet, DUST_A)).rejects.toThrow(/frozen/);
@@ -290,8 +294,8 @@ const NIGHT_NAME = "4e49474854";
         { payer: owner.wallet },
       ));
       expect((await link.status()).hashOnly, "the datum-hash output is counted apart").toEqual({ outputs: 1, stars: 1n });
-      const first = await link.takeNight(owner.wallet, { maxInputs: 2 });
-      expect([first.taken, first.left, first.hashOnly]).toEqual([2, 1, 1]);
+      const first = await link.takeNight(owner.wallet, { maxInputs: 1 });
+      expect([first.taken, first.left, first.hashOnly]).toEqual([1, 1, 1]);
       await submit(provider, first.built);
       const last = await link.takeNight(owner.wallet, { maxInputs: 1 });
       expect([last.taken, last.left, last.hashOnly]).toEqual([1, 0, 1]);

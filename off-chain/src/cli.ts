@@ -542,7 +542,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const link = new DustLink(c.input, vaultOf(c, d, name));
     const r = await link.link(await ownerWallet(c), dust, batchOf(batch));
     logTx(d, `${name}'s NIGHT linked to DUST address ${dust}`, await send(c, r.built));
-    await reportRotation(link, r, name, "new");
+    await reportRotation(link, r.rotated, name);
   },
 
   /** dust-move <name> <dustAddress> [batch]: move the link to another DUST address. */
@@ -552,7 +552,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const link = new DustLink(c.input, vaultOf(c, d, name));
     const r = await link.move(await ownerWallet(c), dust, batchOf(batch));
     logTx(d, `${name}'s DUST link moved to ${dust}`, await send(c, r.built));
-    await reportRotation(link, r, name, "new");
+    await reportRotation(link, r.rotated, name);
   },
 
   /**
@@ -565,7 +565,7 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const link = new DustLink(c.input, vaultOf(c, d, name));
     const r = await link.rotate(await ownerWallet(c), batchOf(batch), refs);
     logTx(d, `${r.rotated} NIGHT output(s) of ${name} rotated under the current link`, await send(c, r.built));
-    await reportRotation(link, r, name, "current");
+    await reportRotation(link, r.rotated, name);
   },
 
   /**
@@ -580,9 +580,9 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
     const r = await link.remove(await ownerWallet(c), ref || undefined, {}, batchOf(batch));
     logTx(d, `${name}'s DUST link entry removed`, await send(c, r.built));
     const s = await link.status();
-    if (s.linked.length === 1 && (r.rotated > 0 || r.pending > 0)) {
-      console.log(`NIGHT made during the conflict had no single recipient on Midnight; ${r.rotated} output(s) re-created under the remaining link.`);
-      if (r.pending > 0) await reportRotation(link, r, name, "current");
+    if (s.linked.length === 1 && r.rotated > 0) {
+      console.log("NIGHT made during the conflict had no single recipient on Midnight; it was re-created under the remaining link.");
+      await reportRotation(link, r.rotated, name);
     } else if (s.night.length > 0 || s.hashOnly.outputs > 0) {
       console.log(
         `The NIGHT here (${s.night.length} output(s)) keeps generating for the DUST address it was created under until taken back: ` +
@@ -691,20 +691,23 @@ function batchOf(arg: string | undefined): { maxInputs?: number } {
 }
 
 /**
- * Say how far the NIGHT was re-created under the link on Cardano, and what is
- * left. It reports Cardano only: whether Midnight registered the link and
- * credits DUST is read on Midnight, never inferred here.
+ * Say how far the NIGHT was re-created under the link on Cardano, from a
+ * fresh read after the transaction, never from what one transaction moved.
+ * It reports Cardano only: whether Midnight registered the link and credits
+ * DUST is read on Midnight, never inferred here.
  */
-async function reportRotation(link: DustLink, r: { rotated: number; pending: number; left?: string[] }, name: string, which: "new" | "current"): Promise<void> {
-  const hashOnly = (await link.holdings()).hashOnly.length;
-  if (r.pending === 0) {
-    console.log(`On Cardano, every NIGHT output this client can spend now names the ${which} DUST address (${r.rotated} re-created). Midnight's own registration is not read here.`);
+async function reportRotation(link: DustLink, rotated: number, name: string): Promise<void> {
+  const s = await link.status();
+  console.log(`${rotated} NIGHT output(s) re-created in this transaction.`);
+  if (s.linked.length !== 1) {
+    console.log(`On Cardano, ${s.linked.length} entries name this link, so no output has a single recipient.`);
+  } else if (s.pending === 0) {
+    console.log("On Cardano, every NIGHT output this client can spend was created under the current link. Midnight's own registration is not read here.");
   } else {
-    const next = r.left && r.left.length > 0 ? `just dust-rotate ${name} "" ${r.left.join(" ")}` : `just dust-rotate ${name}`;
-    console.log(`Partial: ${r.rotated} output(s) re-created; ${r.pending} more were created under an earlier link (or none). Run ${next} until none are left.`);
+    console.log(`On Cardano, ${s.pending} NIGHT output(s) were created before the current link: run just dust-rotate ${name} until none are left.`);
   }
-  if (hashOnly > 0) {
-    console.log(`${hashOnly} output(s) here are locked with only a datum hash: this client cannot spend them, so their NIGHT keeps its earlier recipient.`);
+  if (s.hashOnly.outputs > 0) {
+    console.log(`${s.hashOnly.outputs} output(s) here are locked with only a datum hash: this client cannot spend them, so their NIGHT keeps its earlier recipient.`);
   }
 }
 
