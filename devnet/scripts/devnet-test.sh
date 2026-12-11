@@ -22,9 +22,6 @@ set -eu
 
 API_URL="http://localhost:8080/api/v1/"
 LOG=".yaci-devnet.log"
-# Written by the npm `yaci-devkit` wrapper; a later `yaci-devkit` run kills the
-# PID it names.
-YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
   if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
@@ -38,73 +35,17 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   exec node integration.test.mjs
 fi
 
-# The first `yaci-devkit up` on a machine also downloads the node, Ogmios and
-# Yaci Store (about 1 GB unpacked) before anything listens, so a fresh CI
-# runner sets a longer wait.
-READY_TIMEOUT="${DEVNET_READY_TIMEOUT:-150}"
-case "$READY_TIMEOUT" in
-  ''|*[!0-9]*) echo "✗ DEVNET_READY_TIMEOUT must be a whole number of seconds."; exit 1 ;;
-esac
+LAUNCH=""
 
-DEVNET_PID=""
-
-# Is any of these PIDs still alive?
-any_alive() {
-  for p in "$@"; do kill -0 "$p" 2>/dev/null && return 0; done
-  return 1
-}
-
-# The process tree under a PID, as it is right now.
-process_tree() {
-  ps -A -o pid= -o ppid= | awk -v root="$1" '
-    { parent[$1] = $2 }
-    END {
-      keep[root] = 1
-      do { n = 0; for (p in parent) if (!(p in keep) && (parent[p] in keep)) { keep[p] = 1; n++ } } while (n)
-      for (p in keep) print p
-    }'
-}
-
-# Stop the whole devnet. The npm CLI has no `down` command, and killing just
-# the `yaci-devkit` wrapper orphans the `yaci-cli` it spawned, which keeps
-# running (and restarts the node it supervises). The devnet normally runs in
-# its own process group (see below): the wrapper, yaci-cli and every component
-# (cardano-node, submit-api, ogmios, yaci-store). Stop the group the way
-# `just clean` does (scripts/devnet-stop.sh). Without a group of its own, fall
-# back to the process trees under the wrapper and under yaci-cli (found via its
-# PID file, as a Ctrl-C may already have killed the wrapper and orphaned it):
-# signal them, give them 15s to shut down, then force them.
-# Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
+# Stop the whole devnet: the wrapper, yaci-cli and every component
+# (cardano-node, submit-api, ogmios, yaci-store), found by this launch's token
+# the way `just clean` finds the launch `just dev` made (scripts/devnet-stop.sh).
+# The npm CLI has no `down` command, and killing just the `yaci-devkit` wrapper
+# orphans the `yaci-cli` it spawned, which keeps running (and restarts the node
+# it supervises). Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
 stop_devnet() {
-  [ -n "$DEVNET_PID" ] || return 0
-  if kill -0 "-$DEVNET_PID" 2>/dev/null; then
-    sh scripts/devnet-stop.sh "$DEVNET_PID" || true
-  else
-    # The wrapper deletes the file when its yaci-cli closes, at any moment.
-    cli_pid="$(cat "$YACI_PIDFILE" 2>/dev/null)" || cli_pid=""
-    if [ -n "$cli_pid" ]; then
-      ps -p "$cli_pid" -o comm= 2>/dev/null | grep -q yaci-cli || cli_pid=""
-      # Only this launch's: one started elsewhere, which may have rewritten
-      # the shared PID file, runs in another process group.
-      [ "$(ps -o pgid= -p "${cli_pid:-0}" 2>/dev/null | tr -d ' ')" = "$(ps -o pgid= -p $$ | tr -d ' ')" ] || cli_pid=""
-    fi
-    # shellcheck disable=SC2046 # one PID per word
-    set -- $(process_tree "$DEVNET_PID") ${cli_pid:+$(process_tree "$cli_pid")}
-    [ "$#" -gt 0 ] || return 0
-    kill -TERM "$@" 2>/dev/null || true
-    waited=0
-    while any_alive "$@" && [ "$waited" -lt 15 ]; do
-      sleep 1
-      waited=$((waited + 1))
-    done
-    kill -KILL "$@" 2>/dev/null || true
-  fi
-  # The wrapper removes its PID file only when yaci-cli exits cleanly. A stale
-  # one would make the next `yaci-devkit` run kill whatever process reuses
-  # that PID.
-  if [ -f "$YACI_PIDFILE" ] && ! kill -0 "$(cat "$YACI_PIDFILE")" 2>/dev/null; then
-    rm -f "$YACI_PIDFILE"
-  fi
+  [ -n "$LAUNCH" ] || return 0
+  sh scripts/devnet-stop.sh "$LAUNCH" || true
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -131,18 +72,12 @@ trap 'teardown 143' TERM
 PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
 
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
-# Start the devnet in its own process group (its PGID is its PID), so
-# stop_devnet can stop all of it at once. `setsid` does this on Linux; job
-# control does it elsewhere (macOS), but dash turns job control off when
-# there is no terminal, as in CI.
-if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
-else
-  set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
-  set +m
-fi
-DEVNET_PID=$!
+# Mark the launch and record it before it starts, so teardown, or a later
+# `just clean` if this script is killed outright, stops exactly this devnet.
+LAUNCH="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+mkdir -p .devnet-launches
+: > ".devnet-launches/$LAUNCH"
+DEVNET_LAUNCH="$LAUNCH" nohup yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
 
 echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
 node -e "

@@ -32,21 +32,18 @@ test:
 # so off-chain consumers can find it (use this when iterating on transactions,
 # not for `just test`). Long-running: Ctrl-C to stop.
 #
-# Uses the npm-distributed CLI (`npm install -g @bloxbean/yaci-devkit`). If you
-# use the Docker distribution instead, replace the last line with the devkit
-# directory's `./bin/devkit.sh start`. See ./README.md.
-#
-# The devnet runs in a process group of its own, recorded for `clean`: with
-# job control at a terminal, so Ctrl-C still reaches it, otherwise via setsid.
+# Uses the npm-distributed CLI (`npm install -g @bloxbean/yaci-devkit`) through
+# scripts/devnet-dev.sh, which records the launch so `clean` can stop it. The
+# Docker distribution runs its devnet in containers, which `clean` cannot stop:
+# use its own `./bin/devkit.sh start` and `./bin/devkit.sh stop` instead of
+# `dev` and `clean`. See ./README.md.
 dev:
-    node scripts/set-env.mjs
-    @echo "Starting Yaci DevKit devnet (Ctrl-C to stop) ..."
-    @if [ -t 0 ] || ! command -v setsid >/dev/null 2>&1; then set -m; sh scripts/devnet-dev.sh; else setsid sh scripts/devnet-dev.sh; fi
+    @sh scripts/devnet-dev.sh
 
-# A devnet leaves nothing to build. `clean` stops the devnet this checkout's
-# `dev` started, if it is still running (never any other: see
-# scripts/devnet-stop.sh), and clears the connection details it published to
-# ../.env. A no-op when nothing is running.
+# A devnet leaves nothing to build. `clean` stops the devnets this checkout's
+# `dev` and `test` started, if any is still running (never any other: see
+# scripts/devnet-stop.sh), and clears the connection details `dev` published
+# to ../.env. A no-op when nothing is running.
 clean:
     @sh scripts/devnet-stop.sh
     @node scripts/set-env.mjs --clear

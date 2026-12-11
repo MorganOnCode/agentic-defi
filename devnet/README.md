@@ -15,7 +15,7 @@ It is a development/testing tool, never deployed, which is why it fills the
 |---|---|
 | `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
 | `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
-| `just clean` | Stop the devnet this checkout's `just dev` started (never any other) and clear the connection details from `../.env`. |
+| `just clean` | Stop any devnet this checkout's `just dev` or `just test` started and left running (never any other) and clear the connection details from `../.env`. |
 | `just build` | No-op (a devnet has nothing to build). |
 
 `just test` drives the devnet lifecycle in `scripts/devnet-test.sh` (start →
@@ -53,8 +53,11 @@ local endpoint.
 npm install -g @bloxbean/yaci-devkit
 ```
 
-Prefer the Docker distribution? Download it and replace the last line of the
-`dev` recipe with the devkit directory's `./bin/devkit.sh start`. See the
+Prefer the Docker distribution? It runs the devnet in containers, which
+`just dev` does not start and `just clean` cannot stop. From `devnet/`, publish
+the connection details with `node scripts/set-env.mjs`, start the devnet with
+the devkit directory's `./bin/devkit.sh start` and stop it with its
+`./bin/devkit.sh stop`; `just clean` still clears `../.env`. See the
 [DevKit docs](https://devkit.yaci.xyz/introduction) for both paths.
 
 ## Funding test wallets
