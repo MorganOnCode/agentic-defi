@@ -8,6 +8,7 @@ import {
   contextOf,
   Drip,
   dripSummary,
+  DustLink,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -191,7 +192,46 @@ async function agentCard(
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
   card.append(h("h4", {}, "Recent spends"), list, trailDownload(v.name, history));
   if (unit === "lovelace") card.append(dripSection(vault, now, vesting));
+  card.append(dustSection(vault));
   return card;
+}
+
+/**
+ * The vault's Midnight DUST link, read from Cardano: the NIGHT its address
+ * holds and the DUST address a mapping entry names. Whether DUST is being
+ * generated is Midnight's to say and shows in the agent's Midnight wallet.
+ * Filled in on its own, so it never holds up the rest of the card.
+ */
+function dustSection(vault: Vault): HTMLElement {
+  const title = "Midnight DUST link";
+  const box = h("div", { class: "dust" }, h("h4", {}, title), h("p", { class: "muted" }, "Reading the link…"));
+  void (async () => {
+    try {
+      const link = new DustLink(input, vault);
+      const s = await link.status();
+      const night = s.held.filter((a) => a.unit !== "lovelace");
+      const linked = s.entries.filter((e) => e.authentic);
+      box.replaceChildren(
+        h("h4", {}, title),
+        h(
+          "dl",
+          {},
+          h("dt", {}, "Linked to"),
+          linked.length === 0
+            ? h("dd", { class: "muted" }, "no DUST address (just dust-link in off-chain/)")
+            : h("dd", { class: "mono" }, linked.map((e) => short(e.dustAddress)).join(", ")),
+          h("dt", {}, "NIGHT held"),
+          h("dd", {}, night.length === 0 ? "none" : night.map((a) => `${a.quantity} ${short(a.unit)}`).join(", ")),
+          h("dt", {}, "NIGHT address"),
+          h("dd", { class: "mono" }, short(s.nightAddress)),
+        ),
+        h("p", { class: "muted" }, "DUST pays the agent's Midnight fees only; its Cardano fees stay in ADA. Only the owner links, moves or removes the link."),
+      );
+    } catch (err) {
+      box.replaceChildren(h("h4", {}, title), h("p", { class: "bad" }, `The link could not be read: ${(err as Error).message}`));
+    }
+  })();
+  return box;
 }
 
 /**

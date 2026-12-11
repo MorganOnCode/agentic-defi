@@ -44,3 +44,4 @@ button[disabled] { opacity: 0.6; cursor: wait; }
 .status:empty { display: none; }
 .status { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--card); }
 .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+dd.mono { font-family: ui-monospace, monospace; }
