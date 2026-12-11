@@ -70,6 +70,39 @@ function localFiles(): Plugin {
 // server.proxy below), so it reaches the chain only where a relay serves it.
 const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
 
+// Midnight's preprod indexer (the console's "Midnight registration" row).
+// Its address and key stay in the dev server, which relays one GraphQL query
+// shape; with neither set, the relay answers 503 and the row says
+// "unavailable", never "not registered".
+function midnightIndexer(url: string, key: string): Plugin {
+  return {
+    name: "agent-console-midnight-indexer",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.url !== "/midnight-indexer" || req.method !== "POST") return next();
+        const reply = (status: number, body: string) => {
+          res.statusCode = status;
+          res.setHeader("content-type", "application/json");
+          res.end(body);
+        };
+        if (!url) return reply(503, JSON.stringify({ error: "no Midnight preprod indexer is set up (MIDNIGHT_INDEXER_URL in .env.local)" }));
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        try {
+          const upstream = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...(key ? { project_id: key } : {}) },
+            body: Buffer.concat(chunks),
+          });
+          reply(upstream.status, await upstream.text());
+        } catch (err) {
+          reply(502, JSON.stringify({ error: `Midnight's indexer could not be reached: ${(err as Error).message}` }));
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, root, "");
   const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};
@@ -84,7 +117,7 @@ export default defineConfig(({ command, mode }) => {
         // off-chain/node_modules where the plugin is not installed and the build
         // fails. src/globals.ts sets the globals instead.
         globals: { Buffer: false, global: false, process: false },
-      }), localFiles()],
+      }), localFiles(), midnightIndexer((env.MIDNIGHT_INDEXER_URL ?? "").trim(), (env.MIDNIGHT_INDEXER_KEY ?? "").trim())],
     server: {
       port: Number(process.env.FRONTEND_PORT ?? 5173),
       host: "127.0.0.1",

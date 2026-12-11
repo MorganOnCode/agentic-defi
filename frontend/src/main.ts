@@ -41,7 +41,7 @@ import {
   verifyPending,
 } from "agentic-defi-off-chain";
 
-import { formatDust, installedMidnightWallets, type MidnightReading, readMidnightWallet } from "./midnight";
+import { formatDust, installedMidnightWallets, type MidnightReading, readMidnightRegistration, readMidnightWallet } from "./midnight";
 import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPartial } from "./wallet";
 
 // The treasury console: what each agent may still spend and what it could lose,
@@ -113,6 +113,8 @@ function h(tag: string, attrs: Record<string, string> = {}, ...children: (Node |
 let wallet: ConnectedWallet | null = null;
 /** The opt-in Midnight wallet's DUST reading, taken when the operator connects it. */
 let midnight: MidnightReading | null = null;
+/** Why the last attempt to read it failed (declined, locked, wrong network), shown beside each link. */
+let midnightError: string | null = null;
 const status = h("p", { class: "status", role: "status" });
 const say = (text: string) => (status.textContent = text);
 
@@ -208,12 +210,13 @@ async function agentCard(
 }
 
 /**
- * The vault's Midnight DUST link, read from Cardano: the DUST address a
- * mapping entry names (or a conflict of several), the NIGHT its address holds
- * and whether each NIGHT output was created under the current link. With a
- * Midnight wallet connected whose DUST address is the linked one, its DUST
- * balance and cap as the wallet reports them. Filled in on its own, so it
- * never holds up the rest of the card.
+ * The vault's Midnight DUST link as three separate facts, none standing in
+ * for another: the Cardano entry (the DUST address a mapping entry names, or
+ * a conflict of several, and the NIGHT its address holds); Midnight's own
+ * registration of the link's reward address, from Midnight's indexer, or
+ * "unavailable"; and, with a Midnight wallet connected whose DUST address is
+ * the linked one, its DUST balance and cap as the wallet reports them.
+ * Filled in on its own, so it never holds up the rest of the card.
  */
 function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLElement {
   const title = "Midnight DUST link";
@@ -222,7 +225,7 @@ function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLEleme
     try {
       const link = new DustLink(input, vault);
       const s = await link.status(await mapping);
-      const rows: HTMLElement[] = [h("dt", {}, "Linked to")];
+      const rows: HTMLElement[] = [h("dt", {}, "Cardano entry")];
       if (s.linked.length === 0) {
         rows.push(h("dd", { class: "muted" }, "no DUST address (just dust-link in off-chain/)"));
       } else if (s.linked.length === 1) {
@@ -241,6 +244,12 @@ function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLEleme
         h("dt", {}, "NIGHT held"),
         h("dd", {}, s.stars === 0n ? "none" : `${formatNight(s.stars)} in ${s.night.length} output${s.night.length === 1 ? "" : "s"}`),
       );
+      if (s.hashOnly.outputs > 0) {
+        rows.push(
+          h("dt", {}, "Unspendable NIGHT"),
+          h("dd", { class: "bad" }, `${formatNight(s.hashOnly.stars)} in ${s.hashOnly.outputs} output(s) locked with only a datum hash: it keeps its earlier recipient and cannot be taken back here`),
+        );
+      }
       if (s.night.length > 0) {
         rows.push(h("dt", {}, "Generation"));
         if (s.linked.length === 1) {
@@ -254,13 +263,16 @@ function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLEleme
         }
       }
       rows.push(h("dt", {}, "NIGHT address"), h("dd", { class: "mono" }, s.nightAddress));
-      if (s.linked.length === 1 && midnight) {
-        const mine = dustKeyBytesOrNull(midnight.dustAddress) === s.linked[0]!.dustAddress;
+      rows.push(h("dt", {}, "Midnight registration"), midnightRow(link.rewardAddress, s.linked.length === 1 ? s.linked[0]!.dustAddress : null));
+      if (s.linked.length === 1) {
+        const mine = midnight && dustKeyBytesOrNull(midnight.dustAddress) === s.linked[0]!.dustAddress;
         rows.push(
-          h("dt", {}, "Agent's DUST"),
-          mine
-            ? h("dd", { class: "strong" }, `${formatDust(midnight.balance)} of a ${formatDust(midnight.cap)} cap (${midnight.name}, read in this browser)`)
-            : h("dd", { class: "muted" }, `the connected Midnight wallet is not this link's address`),
+          h("dt", {}, "Agent's DUST (wallet)"),
+          midnight
+            ? mine
+              ? h("dd", { class: "strong" }, `${formatDust(midnight.balance)} spendable, of a ${formatDust(midnight.cap)} cap (${midnight.name}, read in this browser)`)
+              : h("dd", { class: "muted" }, `not read: the connected Midnight wallet's DUST address is not this link's`)
+            : h("dd", { class: "muted" }, midnightError ? `not read: ${midnightError}` : "not read: no Midnight wallet connected"),
         );
       }
       box.replaceChildren(
@@ -269,7 +281,7 @@ function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLEleme
         h(
           "p",
           { class: "muted" },
-          "Whether Midnight credits DUST to this link is Midnight's to decide; connect the agent's Midnight wallet to read its DUST. DUST pays Midnight fees only; Cardano fees stay in ADA. Only the owner links, moves or removes the link.",
+          "The Cardano entry is what this vault's owner set; Midnight's registration is what Midnight's indexer reports for the link; the wallet's DUST is what the agent's own wallet reports. DUST pays Midnight fees only; Cardano fees stay in ADA. Only the owner links, moves or removes the link.",
         ),
       );
     } catch (err) {
@@ -277,6 +289,25 @@ function dustSection(vault: Vault, mapping: Promise<MappingSnapshot>): HTMLEleme
     }
   })();
   return box;
+}
+
+/** Midnight's registration of a link's reward address, filled in when the indexer answers. */
+function midnightRow(rewardAddress: string, linkedKey: string | null): HTMLElement {
+  const dd = h("dd", { class: "muted" }, "reading Midnight's indexer…");
+  void readMidnightRegistration(rewardAddress).then((r) => {
+    if (r.state === "unavailable") {
+      dd.textContent = `unavailable: ${r.reason}`;
+    } else if (r.state === "not-registered") {
+      dd.textContent = "not registered on Midnight";
+    } else {
+      const sameKey = r.dustAddress !== null && linkedKey !== null && dustKeyBytesOrNull(r.dustAddress) === linkedKey;
+      dd.className = sameKey ? "strong" : "bad";
+      dd.textContent =
+        `registered${r.dustAddress ? ` to ${r.dustAddress}` : ""}${sameKey ? "" : " (not the Cardano entry's address)"}; ` +
+        `${formatNight(r.nightBalance)} counted, generating ${formatDust(r.generationRate)} per second, capacity ${formatDust(r.currentCapacity)}`;
+    }
+  });
+  return dd;
 }
 
 function dustKeyBytesOrNull(address: string): string | null {
@@ -536,10 +567,12 @@ function midnightBar(): HTMLElement {
     b.addEventListener("click", async () => {
       try {
         midnight = await readMidnightWallet(name);
-        await render();
+        midnightError = null;
       } catch (err) {
+        midnightError = `${name} did not answer (${(err as Error).message})`;
         say(`Could not read the Midnight wallet: ${(err as Error).message}`);
       }
+      await render();
     });
     bar.append(b);
   }
