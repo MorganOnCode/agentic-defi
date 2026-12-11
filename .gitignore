@@ -39,3 +39,6 @@ off-chain/trails/
 deployments/.lock
 deployments/*.tmp
 off-chain/.agent-keys.json.*.tmp
+
+# The demo seller's output (just demo-preprod)
+off-chain/seller.log
