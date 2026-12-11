@@ -306,6 +306,8 @@ Known limits of the demo tooling, none of which the chain relies on:
   from its transaction hashes and the seller's receipts, not the script's
   last line.
 - The pinned connection names the network and provider kind (for example
-  "preprod via Koios public API"), not a particular API key.
+  "preprod via Koios public API"); a keyed provider adds a short digest of
+  its address and key, so every process of the run must reach the same
+  endpoint. The digest is not a secret, but it is not the key either.
 - On a plain Yaci devnet the trail's "who signed" is "unknown": Yaci serves no
   transaction bytes to read the key witnesses from.
