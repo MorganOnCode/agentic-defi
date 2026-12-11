@@ -102,7 +102,7 @@
       <p>Limits are applied off-chain by a company the treasury must trust, and that company now holds a key to the funds.</p>
     </div>
   </div>
-  <p style="margin-top: 22px; font-size: 19px; color: var(--ink);">What a treasury needs is the layer in between: a separate account per agent, with limits the chain enforces, a disbursement trail by default, and one switch that stops every agent.</p>
+  <p style="margin-top: 22px; font-size: 19px; color: var(--ink);">What a treasury needs is the layer in between: a separate account per agent, with limits the chain enforces on what leaves it, a disbursement trail by default, and one switch that stops every agent drawing on its vault.</p>
   <div class="foot"><span>devex-hackathon</span><span>2 / 15</span></div>
 </section>
 
@@ -173,7 +173,7 @@
       <h3>What the treasury sets, per agent</h3>
       <ul>
         <li>A <strong>budget per period</strong> in ADA or one token, such as a stablecoin</li>
-        <li>An <strong>owner co-sign</strong> for any single spend above a set amount</li>
+        <li>An <strong>owner co-sign</strong> for any single spend from the vault above a set amount</li>
         <li>A <strong>key expiry</strong>, so a forgotten agent stops on its own</li>
         <li>An <strong>allow-list</strong>: the agent's float, approved sellers and the protocol treasury only</li>
       </ul>
@@ -181,9 +181,9 @@
     <div>
       <h3>What the treasury gets</h3>
       <ul>
-        <li><strong>One switch that stops every agent</strong> of the fleet</li>
-        <li>The owner can <strong>always close a vault</strong> and take everything back</li>
-        <li>A <strong>disbursement trail</strong> of every payment out of each vault, as CSV and JSON, naming who signed</li>
+        <li><strong>One switch that stops every agent</strong> of the fleet drawing on its vault; what is already in a float can still be spent</li>
+        <li>The owner can <strong>always close a vault</strong> and take back what is in it</li>
+        <li>A <strong>disbursement trail</strong> of every payment out of each vault, as CSV and JSON: a refill names the float, not what the agent then buys; signers are named where the chain provider serves them, otherwise marked unknown</li>
         <li>A <strong>vesting drip</strong>: lock funds once and let each vault receive them on a schedule</li>
         <li>An <strong>MCP server</strong> that gives an AI agent its vault as four tools, holding only the agent's key</li>
       </ul>
@@ -229,7 +229,7 @@
     <text x="1117" y="112" font-size="12" text-anchor="middle" fill="#3d4450">paid APIs</text>
     <rect x="854" y="232" width="316" height="80" rx="10" fill="#f3f5f8" stroke="#d9dde3"/>
     <text x="1012" y="266" font-size="15" font-weight="700" text-anchor="middle" fill="#14171c">Protocol treasury</text>
-    <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3d4450">larger of 0.5% and a 1 ADA floor, per refill</text>
+    <text x="1012" y="288" font-size="12" text-anchor="middle" fill="#3d4450">0.5% of each refill, at least a floor</text>
   </svg>
   <p class="small" style="margin-top: 6px;">The fee lives in the same script as the limits. The owner can remove any rule from their own vault, so removing the fee also removes the limits. No server sits between the agents and the chain, and none holds a key.</p>
   <div class="foot"><span>Full specification and threat model: spec/agent-vault.md in the repository.</span><span>6 / 15</span></div>
@@ -255,11 +255,11 @@
     <div>
       <div class="panel ok" style="margin-bottom: 12px;">
         <h3>Ends without anyone acting</h3>
-        <p class="small" style="margin:0;">When the key expires, the agent can move nothing more from the vault.</p>
+        <p class="small" style="margin:0;">When the key expires, the agent can move nothing more from the vault. The float it already holds stays spendable.</p>
       </div>
       <div class="panel ok" style="margin-bottom: 12px;">
         <h3>Ends sooner with one switch</h3>
-        <p class="small" style="margin:0;">Freezing the fleet stopped the next spend 88 seconds after the command on preprod, and 23 seconds on a local devnet.</p>
+        <p class="small" style="margin:0;">Freezing the fleet stops every vault withdrawal: the next vault spend was refused 88 seconds after the command on preprod, and 23 seconds on a local devnet. It does not reach the float.</p>
       </div>
       <div class="panel">
         <h3>Not covered</h3>
@@ -283,15 +283,16 @@
       <tr><td>Owner changes limits</td><td class="mono">1dfb0c15…</td></tr>
       <tr><td>Fleet frozen, then unfrozen</td><td class="mono">1ee06d79… b008dd37…</td></tr>
       <tr><td>Owner closes a vault</td><td class="mono">4a31fb90…</td></tr>
+      <tr><td>Owner co-signs an 11 ADA refill from the console</td><td class="mono">c6eddfe0…</td></tr>
       <tr><td>Agent refills and pays through the MCP server</td><td class="mono">0b15b95e… cccf06bd…</td></tr>
       <tr><td>Vesting drip moves a release into the vault</td><td class="mono">5750c87e…</td></tr>
     </table>
     <div>
       <p class="label">Refused by the rule, nothing sent</p>
       <p class="small">Over-budget refill · expired key · spend while frozen</p>
-      <p class="label" style="margin-top: 14px;">Protocol fees earned in the run</p>
-      <p class="big">$0.59</p>
-      <p class="small">4.55 ADA: four refills at about 1.14 ADA each, visible in the console and at the treasury address.</p>
+      <p class="label" style="margin-top: 14px;">Protocol fees in the run, in test ADA</p>
+      <p class="big">4.55 ADA</p>
+      <p class="small">Four refills paid 1.13784 test ADA each, 4.55136 in all, visible in the console and at the treasury address. Preprod ADA has no value; at the mainnet price the same fees would be $0.59. These are demo transactions, not sales.</p>
       <p class="small muted" style="margin-top: 12px;">Full hashes, addresses and the deployment record: the repository README and <span class="mono">deployments/preprod.json</span>.</p>
     </div>
   </div>
@@ -301,16 +302,16 @@
 <!-- 9. Measured costs -->
 <section class="slide">
   <p class="kicker">What it costs a treasury</p>
-  <h2>No protocol fee to open a vault; about $9.81 locked and returned</h2>
+  <h2>No protocol fee to open a vault; about $9.81 locked, all recoverable</h2>
   <table style="max-width: 11.6in;">
     <tr><th>Measured</th><th class="num">ADA</th><th class="num">Dollars</th><th>Notes</th></tr>
-    <tr><td>Locked per vault</td><td class="num">75.48</td><td class="num">$9.81</td><td>All refundable: 67.97 ADA of reference scripts the owner holds, 6 ADA of stake deposits and 1.51 ADA in the vault, returned on close</td></tr>
+    <tr><td>Locked per vault</td><td class="num">75.48</td><td class="num">$9.81</td><td>7.51 ADA ($0.98) comes back when the vault is closed: 6 ADA of stake deposits and 1.51 ADA in the vault. The other 67.97 ADA ($8.84) sits in reference-script outputs the owner holds and spends back in a separate transaction</td></tr>
     <tr><td>Network fee per refill</td><td class="num">0.59 to 0.74</td><td class="num">8 to 10 cents</td><td>Preprod, scripts by reference</td></tr>
     <tr><td>Protocol fee on a small ADA refill</td><td class="num">1.14</td><td class="num">15 cents</td><td>The 1 ADA floor, raised to the ledger's minimum for an output</td></tr>
-    <tr><td>Protocol fee on a $50 stablecoin refill</td><td class="num">n/a</td><td class="num">25 cents</td><td>0.5% of the refill, paid in the stablecoin</td></tr>
+    <tr><td>Protocol fee on a $50 stablecoin refill (modeled)</td><td class="num">n/a</td><td class="num">25 cents</td><td>0.5% of the refill, paid in the stablecoin. The fee output also carries the ledger's minimum ADA, about 1.2 ADA (16 cents, our estimate), paid from the agent's float</td></tr>
     <tr><td>Owner actions: fund, change limits, freeze, close</td><td class="num">0</td><td class="num">$0</td><td>No protocol fee; network fee only</td></tr>
   </table>
-  <p class="small muted" style="margin-top: 14px;">The audit's benchmark account “costs nothing to create an account” (page 20). This one charges nothing to open, but the ledger makes it lock about 75 ADA, which comes back. Sharing the library's reference scripts across vaults on mainnet would cut most of that.</p>
+  <p class="small muted" style="margin-top: 14px;">The audit's benchmark account “costs nothing to create an account” (page 20). This one charges nothing to open, but the ledger makes it lock about 75 ADA, which the owner can recover. Each vault's scripts are bound to that vault, so their reference copies cannot simply be shared; lowering the lock is a research goal, not a promise.</p>
   <div class="foot"><span>Measured on preprod and on a local Yaci DevKit devnet; see “Measured costs” in the README. ADA = $0.13.</span><span>9 / 15</span></div>
 </section>
 
@@ -322,7 +323,7 @@
     <div class="panel accent">
       <p class="label">1 · Built and running on preprod</p>
       <h3 style="font-size: 22px; margin-top: 6px;">A fee on each agent refill</h3>
-      <p>The larger of <strong>0.5%</strong> of the refill and a <strong>1 ADA floor (13 cents)</strong>, paid to the protocol treasury by the same script that enforces the limits.</p>
+      <p>The larger of <strong>0.5%</strong> of the refill and a floor, paid in the vault's budget asset to the protocol treasury by the same script that enforces the limits. ADA vaults: a <strong>1 ADA floor (13 cents)</strong>. Token vaults: a per-token floor the protocol sets, none on preprod.</p>
       <ul class="small">
         <li>Ceilings in code: a 1% rate and a 1 ADA floor; a token vault's floor is capped by its owner. A change waits out a 24-hour public delay.</li>
         <li>The protocol can never move or take a vault's funds, or stop the owner closing it.</li>
@@ -348,11 +349,12 @@
     <div>
       <p class="label">One treasury: five agents, each refilling $50 of stablecoin a day</p>
       <table style="margin-top: 8px;">
-        <tr><td>Refills a month</td><td class="num">5 × 30 = 150</td></tr>
+        <tr><td>Refills a month (assumed)</td><td class="num">5 × 30 = 150</td></tr>
         <tr><td>Refill fees, 0.5% of $50 = $0.25 each</td><td class="num">$37.50</td></tr>
         <tr><td>Console plan (proposed)</td><td class="num">$49.00</td></tr>
         <tr class="hl"><td>Revenue per treasury, a month</td><td class="num">$86.50</td></tr>
         <tr><td>Treasury's own network fees, about $0.09 a refill</td><td class="num">$13.50</td></tr>
+        <tr><td>Treasury's ADA beside each token fee, about 1.2 ADA from the float (estimate; it reaches the protocol treasury, not counted as revenue above)</td><td class="num">$23.40</td></tr>
         <tr><td>Treasury's refundable lock, 5 vaults</td><td class="num">$49.06</td></tr>
       </table>
     </div>
@@ -362,10 +364,11 @@
       <p class="small">Hosting the console and a paid chain API plan. Nothing of ours sits in the money path, so there is no transaction server to run.</p>
       <p class="label" style="margin-top: 14px;">Break-even</p>
       <p class="small"><strong>3 treasuries</strong> with the console plan ($200 ÷ $86.50 = 2.3), or <strong>6</strong> on refill fees alone ($200 ÷ $37.50 = 5.3).</p>
+      <p class="small muted">The preprod run made 4 refills in about 36 minutes, a scripted demo; it does not measure monthly demand. The 30 refills per agent per month are our assumption.</p>
       <p class="small muted">The one-off cost of an independent review before mainnet is not covered by fees; it is part of the ask (slide 13).</p>
     </div>
   </div>
-  <div class="foot"><span>Customer profile and running cost are our assumptions. The fee rate and floor are the values deployed on preprod.</span><span>11 / 15</span></div>
+  <div class="foot"><span>Customer profile, refill rate and running cost are our assumptions; the stablecoin case is modeled. The 0.5% rate is the value deployed on preprod.</span><span>11 / 15</span></div>
 </section>
 
 <!-- 12. Alternatives and claims -->
@@ -376,7 +379,7 @@
     <table>
       <tr><th></th><th>Agent pays on its own</th><th>Limit on loss</th><th>Who holds keys</th></tr>
       <tr><td>Native multisig</td><td>No: humans sign each payment</td><td>Human review of each payment</td><td>Treasury signers</td></tr>
-      <tr><td>Hot wallet, refilled by hand</td><td>Yes</td><td>None</td><td>Agent</td></tr>
+      <tr><td>Hot wallet, refilled by hand</td><td>Yes</td><td>Its whole balance, kept small by topping up by hand</td><td>Agent</td></tr>
       <tr><td>Service applying limits off-chain</td><td>Yes</td><td>The service's word</td><td>Service</td></tr>
       <tr class="hl"><td>devex-hackathon vault</td><td>Yes</td><td>On-chain, per period</td><td>Treasury; the agent holds only its own key</td></tr>
     </table>
@@ -403,7 +406,7 @@
         <tr><th>Target</th><th>Step</th></tr>
         <tr><td style="white-space:nowrap">Jan 2027</td><td>Three pilot treasuries run agents on preprod; their feedback shapes the console plan</td></tr>
         <tr><td style="white-space:nowrap">Feb 2027</td><td>Independent review of the two scripts we wrote, <span class="mono">agent_rule</span> and <span class="mono">drip_forwarder</span></td></tr>
-        <tr><td style="white-space:nowrap">Mar 2027</td><td>Mainnet launch with a cap per vault, and shared library reference scripts to cut the lock</td></tr>
+        <tr><td style="white-space:nowrap">Mar 2027</td><td>Mainnet launch with a cap per vault; research into a smaller lock per vault</td></tr>
         <tr><td style="white-space:nowrap">H1 2027</td><td>Lift the cap once the ContractsLibrary's audit and formal proofs land; hosted console opens</td></tr>
       </table>
       <p class="small muted" style="margin-top: 8px;">Dates are targets, not commitments.</p>
@@ -411,7 +414,7 @@
     <div>
       <div class="panel accent" style="margin-bottom: 12px;">
         <h3>Always True last-mile support</h3>
-        <p class="small" style="margin:0;">Review of how the vault uses the library's wallet and Settings; help deploying the library's scripts once for every vault on mainnet; introductions to Cardano treasuries willing to pilot.</p>
+        <p class="small" style="margin:0;">Review of how the vault uses the library's wallet and Settings; help with the mainnet deployment and with ways to lower the ADA each vault locks; introductions to Cardano treasuries willing to pilot.</p>
       </div>
       <div class="panel accent">
         <h3>Cardano Foundation $5,000, paid on mainnet delivery</h3>
@@ -436,8 +439,8 @@
       <p class="small">The audit lists “MCP-style tool access to chain state” as best in class for agentic infrastructure (page 64). Our MCP server already refilled and paid on preprod.</p>
     </div>
     <div>
-      <h3>Payroll and grants on a schedule <span class="tag ok">built</span></h3>
-      <p class="small">The vesting drip lets a treasury lock funds once and feed a vault over weeks; anyone can move what has vested, and only into the vault.</p>
+      <h3>Payroll and grants on a schedule <span class="tag">possible</span></h3>
+      <p class="small">Built: a vesting drip that lets a treasury lock ADA once and feed a vault over weeks; anyone can move what has vested, and only into the vault. Paying staff or grantees from it is an application we have not built.</p>
       <h3>Midnight link <span class="tag warn">in progress</span></h3>
       <p class="small">A link to Midnight's DUST resource is being explored on a separate branch; it is not part of what this pitch claims.</p>
       <h3>Post-quantum admin <span class="tag">idea</span></h3>
