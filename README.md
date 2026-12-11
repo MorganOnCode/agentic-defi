@@ -80,6 +80,10 @@ Owner (admin key) ──funds, sets rules, freezes, closes: no fee──┐
   the beneficiary of the library's linear vesting locks that feed a vault on a
   schedule (see "Feed a vault on a schedule" below). It runs only when a lock
   is claimed and never on a vault spend.
+- **`dust_link`** (`on-chain/validators/dust_link.ak`), optional: holds the
+  owner's NIGHT and lets only the owner link its Midnight DUST to the vault's
+  agent (see "Pay an agent's Midnight fees" below). It never runs on a vault
+  spend.
 
 The full specification, invariants and threat model are in
 [`spec/agent-vault.md`](spec/agent-vault.md).
@@ -206,6 +210,34 @@ just drip-status agent-1        # each lock: scheduled, releasable now, still lo
 The treasury signs once per lock and the vault holds only what has vested. A
 lock cannot be cancelled before its recovery time (a day after its end).
 
+### Pay an agent's Midnight fees (DUST link)
+
+On Midnight every transaction pays its fee in DUST, which NIGHT generates once
+a mapping entry at Midnight's own mapping validator on Cardano links the stake
+credential holding the NIGHT to a DUST address. The DUST link gives each vault
+a NIGHT address, owned by the vault's owner, whose stake credential is the
+vault's `dust_link` script; the owner links it to the agent's DUST address.
+The agent gets DUST for its Midnight fees and never holds the NIGHT. DUST pays
+Midnight fees only: the vault's Cardano fees stay in ADA.
+
+```bash
+just dust-init agent-1                      # register agent-1's link, once
+just dust-night agent-1 <unit> <quantity>   # the owner sends NIGHT to the link's address
+just dust-link agent-1 <dust address hex>   # link it to the agent's DUST address
+just dust-move agent-1 <dust address hex>   # move the link to another DUST address
+just dust-remove agent-1                    # remove the link (allowed while frozen)
+just dust-take agent-1                      # the owner takes the NIGHT back
+just dust-status agent-1                    # what the link holds and names
+```
+
+Only the owner links, moves or removes the link, or moves the NIGHT. A new
+link or a move needs the fleet running and the vault on chain; removing the
+link is allowed while frozen, so the owner can always cut the agent's DUST. A
+freeze does not stop DUST already being generated: removing the link or
+taking the NIGHT back does. Whether Midnight's node credits DUST to a script
+credential is Midnight's to decide (its own dApp registers stake keys); the
+devnet test runs Midnight's mapping validator, not its node.
+
 ### Give an AI agent its vault over MCP
 
 `mcp/` is an MCP server that holds only the agent's key and offers four
@@ -244,6 +276,13 @@ protocol's.
   release into the vault and refuses a diverted release, a claim without the
   vault, an output without the vault's NFT, a token release and unregistering;
   on the devnet a third party cranks, and the node refuses the diversions.
+- `on-chain/validators/dust_link.test.ak` and
+  `off-chain/test/dust.integration.test.ts`: the DUST link lets only the owner
+  link, move and remove the mapping entry and move the NIGHT, refuses a new
+  link or a move while the fleet is frozen or without the vault on chain, and
+  refuses two entries at once; on the devnet, with Midnight's mapping
+  validator put on the local chain byte for byte, the node refuses each of
+  these attacks.
 - `mcp/test/mcp.integration.test.ts`: an MCP client calls the four tools
   against a vault on the devnet: budget, a refill, a payment, a refill that
   waits for the co-sign and shows in the pending list, and a payment refused
@@ -273,9 +312,17 @@ A new protocol version is a new rule script that owners opt into.
 - [MeshJS](https://meshjs.dev) 2.0.1, [Aiken](https://aiken-lang.org) stdlib and
   fuzz, [Yaci DevKit](https://devkit.yaci.xyz), [Vite](https://vite.dev), the
   [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk).
+- Midnight's cNIGHT-to-DUST mapping validator (`cnight_generates_dust`),
+  Apache-2.0, from
+  [midnight-reserve-contracts](https://github.com/midnightntwrk/midnight-reserve-contracts):
+  its testnet bytecode, copied unmodified from Midnight's
+  [cNIGHT-to-DUST dApp](https://github.com/midnightntwrk/midnight-cnight-to-dust-dapp)
+  into `off-chain/src/midnight-mapping.ts`, so the devnet test runs the real
+  validator. The DUST link only builds transactions for it.
 - Everything under `on-chain/lib/agent_vault`, `on-chain/lib/drip`,
-  `on-chain/validators/agent_rule*`, `on-chain/validators/drip_forwarder*`,
-  `off-chain/src`, `off-chain/test`, `frontend/`, `mcp/` and
+  `on-chain/lib/dust_link`, `on-chain/validators/agent_rule*`,
+  `on-chain/validators/drip_forwarder*`, `on-chain/validators/dust_link*`,
+  `off-chain/src` (except `midnight-mapping.ts`), `off-chain/test`, `frontend/`, `mcp/` and
   `spec/agent-vault.md` was written during the hackathon.
 
 ## Status
