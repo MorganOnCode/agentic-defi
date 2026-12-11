@@ -49,6 +49,20 @@ const demeterKey = __PROVIDER_KEYS__.DEMETER_API_KEY ?? "";
 const blockfrostKey = __PROVIDER_KEYS__.BLOCKFROST_PROJECT_ID ?? "";
 const koiosKey = __PROVIDER_KEYS__.KOIOS_API_KEY ?? "";
 
+/**
+ * Koios answers without an Access-Control-Allow-Origin header, so a browser
+ * page cannot read it at its own address. Under the dev server (`just
+ * frontend`) the provider's requests go to the same origin, which relays them
+ * (vite.config.ts). Mesh takes either a network name or a URL; the network
+ * name is kept, as a URL makes it treat the chain as mainnet.
+ */
+function koiosThroughDevServer(koios: KoiosProvider): KoiosProvider {
+  if (import.meta.env.DEV) {
+    (koios as unknown as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL = `${location.origin}/koios/api/v1`;
+  }
+  return koios;
+}
+
 // The same order as the CLI: Demeter, then Blockfrost, then Koios.
 const provider = demeterKey
   ? new BlockfrostProvider(demeterUrl(network, demeterKey))
@@ -56,7 +70,7 @@ const provider = demeterKey
   ? new BlockfrostProvider(blockfrostKey)
   : // A network name, not a URL (Mesh treats any URL as mainnet); without a
     // key it sends no Authorization header, which the public API accepts.
-    new KoiosProvider(network === "mainnet" ? "api" : network, (koiosKey || undefined) as string);
+    koiosThroughDevServer(new KoiosProvider(network === "mainnet" ? "api" : network, (koiosKey || undefined) as string));
 const providerName = demeterKey ? "Demeter (your key)" : blockfrostKey ? "Blockfrost (your key)" : koiosKey ? "Koios (your key)" : "Koios public API";
 const input = { provider: provider as unknown as IFetcher & BlockfrostProvider, network };
 

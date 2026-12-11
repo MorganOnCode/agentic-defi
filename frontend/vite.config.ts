@@ -66,7 +66,8 @@ function localFiles(): Plugin {
 
 // Provider keys reach only the console the local dev server serves (`just
 // frontend`): they are named one by one, never by prefix, and a production
-// build embeds none of them, so a built bundle reads the public Koios API.
+// build embeds none of them. A built bundle has no relay for Koios (see
+// server.proxy below), so it reaches the chain only where a relay serves it.
 const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
 
 export default defineConfig(({ command, mode }) => {
@@ -84,7 +85,19 @@ export default defineConfig(({ command, mode }) => {
         // fails. src/globals.ts sets the globals instead.
         globals: { Buffer: false, global: false, process: false },
       }), localFiles()],
-    server: { port: Number(process.env.FRONTEND_PORT ?? 5173), host: "127.0.0.1" },
+    server: {
+      port: Number(process.env.FRONTEND_PORT ?? 5173),
+      host: "127.0.0.1",
+      // Koios answers without an Access-Control-Allow-Origin header, so a page
+      // cannot read it directly; the dev server relays it under /koios.
+      proxy: {
+        "/koios": {
+          target: `https://${network === "mainnet" ? "api" : network}.koios.rest`,
+          changeOrigin: true,
+          rewrite: (path: string) => path.replace(/^\/koios/, ""),
+        },
+      },
+    },
     build: { target: "es2022" },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
   };
