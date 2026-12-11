@@ -195,6 +195,70 @@ can find its NFT, and what is left waits in the lock until the locker recovers
 it after the recovery time. The loss limit of a hijacked agent key is still the
 float plus the budget per period.
 
+## Midnight DUST link (optional)
+
+Every transaction on Midnight pays its fee in DUST, which NIGHT generates.
+NIGHT on Cardano (cNIGHT) generates DUST for a Midnight DUST address once a
+**mapping entry** links the Cardano stake credential that holds the NIGHT to
+that address. The entry is an output at Midnight's own mapping validator
+(`cnight_generates_dust`, unparameterised; on preprod
+`addr_test1wplxjzranravtp574s2wz00md7vz9rzpucu252je68u9a8qzjheng`), holding
+that validator's auth token and the inline datum `DustMappingDatum {
+c_wallet, dust_address }`. The mapping validator accepts a `Script`
+credential as `c_wallet` when the transaction withdraws from that script.
+
+The link lets an operator give a vault's agent DUST for its Midnight fees
+from NIGHT the operator owns, without handing the agent the NIGHT. DUST pays
+Midnight fees only: the vault's Cardano fees stay in ADA. The vault itself
+cannot hold the NIGHT: the library wallet sits at an address with no stake
+part, keeps that address on every spend, and treats an output without its NFT
+as no funds of its own.
+
+So each vault gets one **`dust_link`** script, parameterised by `DustLink`:
+
+| Parameter | Meaning |
+|---|---|
+| `owner` | The owner's key hash (the vault's admin) |
+| `vault`, `vault_token_name` | The vault it serves |
+| `fleet_settings_policy`, `fleet_settings_token` | The owner's fleet Settings instance: the freeze switch |
+| `mapping` | Midnight's mapping validator hash |
+
+The script is both parts of the **NIGHT address** (payment and stake
+credential `Script(dust_link)`), and the `c_wallet` its mapping entry names.
+
+- **spend** (the NIGHT address): the owner signs. The agent never touches the
+  NIGHT, and the owner can always take it back, frozen or not.
+- **withdraw-0** (the mapping entry): the owner signs, and the outputs at the
+  mapping validator whose datum names `Script(dust_link)` are:
+  - none: the entry is removed. Allowed while the fleet is frozen, so the
+    owner can always cut the agent's DUST;
+  - exactly one: a new entry or a move to another DUST address. The fleet
+    Settings reference input must show the fleet running (`threshold` not
+    above the distinct members, or 1), and a reference input at the vault's
+    own address must hold the vault's NFT;
+  - more than one: refused.
+- **publish**: anyone may register the stake credential; only the owner may
+  unregister it.
+
+What it gives: the agent's Midnight fees come from the operator's NIGHT,
+under the operator's key and the fleet's freeze, and an agent key never holds
+NIGHT. What it does not give:
+
+- **Midnight's side is outside this code.** Whether Midnight's node credits
+  DUST to a `Script` credential is decided by Midnight, not by this
+  validator; Midnight's own dApp registers key credentials only. Midnight's
+  documentation gives about 12 hours from registration to DUST.
+- **A freeze does not stop DUST already generated or being generated.** It
+  stops new entries and moves; removing the entry, or moving the NIGHT out of
+  the NIGHT address, is what ends generation.
+- **Stray entries.** Anyone can send an output to the mapping validator's
+  address with any datum, without the auth token; only the token's minting
+  runs the mapping validator, and so this script. Two entries made in two
+  transactions are not seen by either; the client refuses to register while
+  one exists.
+- **The DUST address is the owner's word.** Nothing on Cardano proves it is
+  the agent's.
+
 ## Transactions
 
 | Transaction | Signed by | Scripts run | Fee to treasury |
@@ -209,6 +273,10 @@ float plus the budget per period.
 | Change fee config | Protocol | Settings propose, then apply after the delay | No |
 | Lock a drip (vesting to the forwarder) | Treasury | None | No |
 | Crank a drip (claim, deposit into the vault) | Anyone | Vesting `Claim`, forwarder withdraw-0, wallet `Deposit` | No |
+| Put NIGHT in a vault's NIGHT address | Anyone | None | No |
+| Link, or move the link to another DUST address | Owner | Mapping mint (link) or spend and withdraw-0 (move), `dust_link` withdraw-0 | No |
+| Remove the link | Owner | Mapping spend and burn, `dust_link` withdraw-0 | No |
+| Take NIGHT back | Owner | `dust_link` spend | No |
 
 ## Invariants
 
