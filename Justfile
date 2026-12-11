@@ -28,24 +28,49 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (Vite): the operator console ---
+build-frontend: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ frontend · building · Vite{{NORMAL}}'
+    @just -f frontend/Justfile build
+
+test-frontend: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ frontend · checking · Vite{{NORMAL}}'
+    @just -f frontend/Justfile test
+
+# --- MCP: the agent's vault as MCP tools ---
+build-mcp: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ mcp · building · MCP server{{NORMAL}}'
+    @just -f mcp/Justfile build
+
+test-mcp: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ mcp · checking · MCP server{{NORMAL}}'
+    @just -f mcp/Justfile test
+
+# Serve the operator console against the network in .env (preprod), reading
+# the provider key from .env.local (see .env.example). Ctrl-C to stop.
+frontend: build-on-chain build-off-chain
+    @just -f frontend/Justfile serve
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-frontend build-mcp
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-mcp test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
+    just -f frontend/Justfile clean
+    just -f mcp/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

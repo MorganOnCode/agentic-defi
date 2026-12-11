@@ -1,7 +1,7 @@
 {
   "name": "agentic-defi-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for agentic-defi — importable as a library",
+  "description": "Off-chain client for the devex-hackathon agent vault on the ContractsLibrary smart wallet: vault, agent client, operator commands",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -14,6 +14,10 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./provider-env": {
+      "types": "./dist/provider-env.d.ts",
+      "import": "./dist/provider-env.js"
     }
   },
   "files": [
@@ -31,7 +35,7 @@
     "prestart": "npm run bundle-blueprint",
     "start": "tsx src/cli.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --no-file-parallelism"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",

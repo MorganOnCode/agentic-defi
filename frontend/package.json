@@ -1,0 +1,26 @@
+{
+  "name": "agentic-defi-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Operator console for the devex-hackathon agent vault",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@meshsdk/core": "2.0.1",
+    "agentic-defi-off-chain": "file:../off-chain"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vite": "7.3.8",
+    "vite-plugin-node-polyfills": "0.28.0",
+    "vitest": "^2.0.0"
+  }
+}

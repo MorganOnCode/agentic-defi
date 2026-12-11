@@ -1,0 +1,26 @@
+# Frontend component: the operator console for the agent vault (Vite).
+# Part of agentic-defi
+#
+# It imports the off-chain package (../off-chain, built into its dist/), reads
+# deployments/<network>.json and reaches the chain with the provider key in the
+# root .env.local (BLOCKFROST_PROJECT_ID), or Koios's public API without one.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# The console imports the off-chain package from its dist/, so build it first.
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+build: _offchain _install
+    @npm run --silent build
+
+test: _offchain _install
+    @npm run --silent typecheck
+
+# Serve the console (http://127.0.0.1:5173 by default; FRONTEND_PORT moves it).
+serve: _offchain _install
+    npx vite
+
+clean:
+    @rm -rf node_modules dist

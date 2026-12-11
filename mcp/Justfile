@@ -1,0 +1,30 @@
+# MCP component: an MCP server that gives an AI agent its vault as three
+# tools (vault_budget, vault_refill, vault_pay). Part of agentic-defi.
+#
+# It imports the off-chain package (../off-chain, built into its dist/) and
+# holds only the agent's key; the vault enforces every limit on chain.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+build: _offchain _install
+    @npm run --silent build
+
+# Type checks, then the devnet test when a devnet is up (INDEXER_URL set);
+# it skips without one.
+test: _offchain _install
+    @npm run --silent typecheck
+    @npm run --silent test
+
+# Serve vault <name> over stdio, for an MCP client's server command. Runs from
+# ../off-chain so it shares the operator commands' record and co-sign queue.
+# Only this agent's key reaches the server, through the environment; a
+# separate short process reads it from the agent key file.
+serve name: build
+    @cd ../off-chain && unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC && AGENT_MNEMONIC=$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}}) && export AGENT_MNEMONIC && exec node ../mcp/dist/main.js {{quote(name)}}
+
+clean:
+    @rm -rf node_modules dist

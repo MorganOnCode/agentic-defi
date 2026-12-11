@@ -98,7 +98,9 @@ teardown() {
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
   if [ "$status" -ne 0 ]; then
     echo "Recent devnet log:"
-    tail -n 80 "$LOG" 2>/dev/null || true
+    # Drop any line naming key material: the devkit can print the keys of
+    # the wallets it generates, and this output ends up in CI logs.
+    tail -n 80 "$LOG" 2>/dev/null | grep -v -i -E 'skey|signing ?key|payment key|staking key|_sk1|private|mnemonic|xprv|cborhex' || true
   fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
@@ -108,16 +110,20 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+# YACI_NODE_PORT moves the devnet node off its default port (3001) on a
+# machine where something else already listens there.
+PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
+
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
 # control does it elsewhere (macOS), but dash turns job control off when
 # there is no terminal, as in CI.
 if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup setsid yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
 else
   set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
   set +m
 fi
 DEVNET_PID=$!
@@ -187,7 +193,7 @@ INDEXER_URL="$API_URL" node integration.test.mjs
 
 # Run any off-chain or fullstack component's suite against this devnet too. Its
 # integration tests pick up INDEXER_URL and self-skip when no devnet is set.
-for component in off-chain protocol; do
+for component in off-chain protocol mcp; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \

@@ -1,11 +1,10 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
-//
-//   import { GiftCardContract, ProtocolSettings } from "agentic-defi-off-chain";
-//
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "agentic-defi-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
-export * from "./settings.js";
+// Library entry point: the browser-safe core of the agent vault, importable
+// from a backend or a frontend. Node-only helpers (environment, wallets from
+// mnemonics, the deployment file) live behind the "./node" subpath.
+export * from "./agent.js";
+export * from "./blueprint.js";
+export * from "./deployment.js";
+export * from "./drip.js";
+export * from "./history.js";
+export * from "./providers.js";
+export * from "./vault.js";

@@ -13,6 +13,12 @@ node_modules/
 # The off-chain secrets file (MNEMONIC). The root .env is the shared
 # connection seam and is committed.
 off-chain/.env
+# Agent keys made by vault-create, and refills waiting for a co-sign.
+off-chain/.agent-keys.json
+off-chain/.seller-spent
+off-chain/pending/
+# Devnet logs
+.yaci-devnet.log
 
 # IDE
 .idea/
@@ -23,3 +29,16 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+# Build artifacts of the on-chain component (just build writes them)
+blueprint/plutus.json
+on-chain/plutus.json
+devnet/logs/
+devnet/yaci-cli.history
+# Spend trails the CLI exports (just trail)
+off-chain/trails/
+deployments/.lock
+deployments/*.tmp
+off-chain/.agent-keys.json.*.tmp
+
+# The demo seller's output (just demo-preprod)
+off-chain/seller.log
