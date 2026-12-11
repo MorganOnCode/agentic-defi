@@ -1,6 +1,6 @@
 // Provider addresses and reads shared by the CLI and the console.
 
-import { BlockfrostProvider, type IFetcher, type UTxO } from "@meshsdk/core";
+import { BlockfrostProvider, type IFetcher, resolveTxHash, type UTxO } from "@meshsdk/core";
 
 /** Demeter's Blockfrost-compatible API, authenticated by the key in the hostname. */
 export function demeterUrl(network: "preview" | "preprod" | "mainnet", apiKey: string): string {
@@ -43,7 +43,7 @@ export function blockfrostAt(url: string, key: string, maxPerSecond = 1): Blockf
   return provider;
 }
 
-type AxiosConfig = { _retries?: number; method?: string };
+type AxiosConfig = { _retries?: number; method?: string; url?: string; data?: unknown };
 type AxiosLike = {
   defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number };
   interceptors: {
@@ -69,11 +69,15 @@ type Schedule = { turn: Promise<void>; lastSent: number; holdUntil: number };
 const schedules = new Map<string, Schedule>();
 const RETRIES_ON_429 = 6;
 
-/** Requests a second for one process: above 0 and at most the key's 5. */
+/**
+ * Requests a second for one process: above 0 and at most 1. With the pacer's
+ * spacing (1.1 / rate seconds) no process sends two requests in any second,
+ * so the key's busiest second is at most the number of processes and pages.
+ */
 export function requestRate(value: string | number | undefined, fallback: number): number {
   if (value === undefined || String(value).trim() === "") return fallback;
   const rate = Number(value);
-  if (!Number.isFinite(rate) || rate <= 0 || rate > 5) throw new Error(`BLOCKFROST_MAX_RPS must be a number above 0 and at most 5, not "${value}"`);
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 1) throw new Error(`BLOCKFROST_MAX_RPS must be a number above 0 and at most 1, not "${value}"`);
   return rate;
 }
 
@@ -110,11 +114,41 @@ function paceRequests(http: AxiosLike, endpoint: string, maxPerSecond: number): 
       const tries = config._retries ?? 0;
       const asked = retryAfterMs(err.response.headers?.["retry-after"], Date.now());
       schedule.holdUntil = Math.max(schedule.holdUntil, Date.now() + (asked ?? 1000 * 2 ** tries));
+      if ((config.method ?? "get").toLowerCase() === "post" && String(config.url).endsWith("tx/submit")) return reconcileSubmit(http, config);
       if ((config.method ?? "get").toLowerCase() !== "get" || tries >= RETRIES_ON_429) throw err;
       config._retries = tries + 1;
       return http.request(config);
     },
   );
+}
+
+// A submit answered 429 is never sent again: it may have been received. Its
+// hash, worked out from the signed bytes, is looked up once (a paced read):
+// found, the submit stands as done; not found, the outcome is unknown and the
+// error names the hash to check. Mesh turns a thrown Error into "{}", so the
+// error is a plain object that keeps its fields when Mesh serializes it.
+async function reconcileSubmit(http: AxiosLike, config: AxiosConfig): Promise<unknown> {
+  const data = config.data;
+  let txHash = "";
+  try {
+    txHash = resolveTxHash(typeof data === "string" ? data : Buffer.from(data as Uint8Array).toString("hex"));
+  } catch {
+    // unreadable bytes: no hash to look up
+  }
+  if (txHash) {
+    try {
+      await http.request({ method: "get", url: `txs/${txHash}` });
+      return { status: 200, data: txHash, headers: {}, config };
+    } catch {
+      // not found (or not readable): unknown, below
+    }
+  }
+  throw {
+    status: 429,
+    outcome: "unknown",
+    txHash,
+    message: `the provider answered 429 to a transaction submit and the transaction ${txHash || "(hash unreadable)"} is not on chain yet: its outcome is unknown, so check that hash before sending it again`,
+  };
 }
 
 /**

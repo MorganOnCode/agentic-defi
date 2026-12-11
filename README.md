@@ -153,12 +153,15 @@ empty to use Koios's public API. The same keys can live outside the working
 copy in `~/.config/devex-hackathon/provider.env`, which the console, the CLI
 and the MCP server read after the project's own files. Each process sends a
 `BLOCKFROST_URL` endpoint at most `BLOCKFROST_MAX_RPS` requests a second
-(above 0 and at most 5; default 1) and each console page 1.5. Processes and
-pages do not share a schedule, so a key's total is the sum of their rates: the
-hosted demo below, with one open page, peaks at 1.5 + 1 (agent) + 0.5 (seller)
-+ 1 (an owner action) = 4 a second, and more with a second page or other work
-on the same key. A 429 holds the process's requests until its Retry-After;
-reads are then sent again, a transaction submit never is. The key is handed only to the console the local dev
+(above 0 and at most 1; default 1) and each console page 0.5. Requests are
+spaced at 1.1 / rate seconds, so no process or page sends more than one
+request in any second. Processes and pages do not share a schedule:
+the hosted demo below sends at most 4 in any second with one open page (page,
+agent, seller, one owner action), one more for each further page, plus any
+other work on the same key. A 429 holds the process's requests until its
+Retry-After; reads are then sent again. A transaction submit is never sent
+again: its hash is looked up once, and if the chain does not show it the
+submit is reported as unknown, naming that hash to check. The key is handed only to the console the local dev
 server serves, which also relays Koios (its public API sends no CORS header,
 so a page cannot read it directly); a production build embeds no key and has
 no such relay.
