@@ -20,6 +20,7 @@
 // attributed and is never used. Every ps and lsof call is bounded, so a
 // stalled one fails the check instead of holding up the test.
 import net from "node:net";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 
 const PORTS = [8080, 10000];
@@ -42,9 +43,9 @@ const run = (cmd, args, env = {}) => {
   return result;
 };
 
-// Errors that mean nothing can be listening at that address: refused, or the
-// address (family) is not available on this machine.
-const ABSENT = new Set(["ECONNREFUSED", "EADDRNOTAVAIL", "EAFNOSUPPORT", "ENETUNREACH", "EHOSTUNREACH"]);
+// Only a refusal means nothing listens. Other errors (no local port left,
+// unreachable, no such address) say nothing about a listener, so they leave
+// the check inconclusive.
 
 // "open" with the socket, "closed" when nothing can be listening, "stalled"
 // when the handshake does not finish in 2s (something holds the port), or
@@ -58,18 +59,28 @@ const connect = (host, port) =>
     });
     socket.once("connect", () => {
       socket.setTimeout(0);
-      resolve({ state: "open", socket });
+      // The client port is read now: once the server closes the connection,
+      // the socket no longer reports it.
+      resolve({ state: "open", socket, clientPort: socket.localPort });
     });
-    socket.once("error", (err) => resolve(ABSENT.has(err.code) ? { state: "closed" } : { state: "unknown", reason: err.code ?? err.message }));
+    socket.once("error", (err) =>
+      resolve(err.code === "ECONNREFUSED" ? { state: "closed" } : { state: "unknown", reason: err.code ?? err.message }),
+    );
   });
 
 if (process.argv[2] === "--free") {
-  for (const host of [HOST, "::1"]) {
+  // ::1 is checked only where this machine has that address; without it,
+  // nothing can listen there.
+  const hasIPv6Loopback = Object.values(os.networkInterfaces())
+    .flat()
+    .some((iface) => iface?.address === "::1");
+  for (const host of hasIPv6Loopback ? [HOST, "::1"] : [HOST]) {
     for (const port of PORTS) {
       const { state, socket, reason } = await connect(host, port);
       socket?.destroy();
       if (state === "unknown") fail(`could not check ${host} port ${port}: ${reason}`);
-      if (state !== "closed") fail(`something already listens on ${host} port ${port}`);
+      if (state === "stalled") fail(`could not check ${host} port ${port}: a connection neither opened nor was refused within 2s`);
+      if (state === "open") fail(`something already listens on ${host} port ${port}`);
     }
   }
   process.exit(0);
@@ -84,17 +95,17 @@ if (!/^[1-9][0-9]*$/.test(group ?? "") || !started) fail("usage: devnet-owner.mj
 const leaderStarted = () => run("ps", ["-o", "lstart=", "-p", group], { LC_ALL: "C", TZ: "UTC" }).stdout.trim();
 const groupOf = (pid) => run("ps", ["-o", "pgid=", "-p", pid]).stdout.trim();
 
-// Processes holding the server end of `socket` (HOST:port -> HOST:its own
-// port); [] when lsof cannot name one within 2s (not accepted yet, or another
-// user's process).
-const serverPids = async (socket, port) => {
-  const serverEnd = `${HOST}:${port}->${HOST}:${socket.localPort}`;
+// Processes holding the server end of the connection from HOST:clientPort to
+// HOST:port; [] when lsof cannot name one within 2s (not accepted yet, closed,
+// or another user's process).
+const serverPids = async (clientPort, port) => {
+  const serverEnd = `${HOST}:${port}->${HOST}:${clientPort}`;
   const until = Date.now() + 2000;
   for (;;) {
     // -w: warnings about unrelated mounts are not errors. lsof exits 1 both
     // for "nothing found" and for an error; only an error prints a message.
     // -F pn: a "p<pid>" line, then an "n<name>" line per socket it holds.
-    const result = run("lsof", ["-w", "-nP", "-F", "pn", `-iTCP@${HOST}:${socket.localPort}`]);
+    const result = run("lsof", ["-w", "-nP", "-F", "pn", `-iTCP@${HOST}:${clientPort}`]);
     if (result.status !== 0 && (result.status !== 1 || result.stderr.trim())) {
       fail(`could not inspect the devnet's ports with lsof: ${result.stderr.trim() || `exit ${result.status}`}`);
     }
@@ -114,7 +125,7 @@ const serverPids = async (socket, port) => {
 if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 let waiting = "";
 for (const port of PORTS) {
-  const { state, socket, reason } = await connect(HOST, port);
+  const { state, socket, reason, clientPort } = await connect(HOST, port);
   if (state === "unknown") fail(`could not check ${HOST} port ${port}: ${reason}`);
   if (state !== "open") {
     waiting ||= `nothing accepts connections on ${HOST} port ${port} yet`;
@@ -122,7 +133,7 @@ for (const port of PORTS) {
   }
   let pids;
   try {
-    pids = await serverPids(socket, port);
+    pids = await serverPids(clientPort, port);
   } finally {
     socket.destroy();
   }

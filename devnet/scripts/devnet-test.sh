@@ -194,9 +194,9 @@ let chainReady = false;
 let lastFaucet = 'no response';
 const probe = async () => {
   try {
-    // Nothing is sent in a round until this launch holds both ports.
-    const ours = owned();
-    if (ours && !chainReady) {
+    // Ownership is checked before each request: once before the two reads,
+    // and again right before the top-up, since the reads take time.
+    if (!chainReady && owned()) {
       const [res, admin] = await Promise.all([
         fetch(url, { signal: AbortSignal.timeout(5000) }),
         fetch(adminUrl, { signal: AbortSignal.timeout(5000) }),
@@ -217,7 +217,7 @@ const probe = async () => {
     // A moving chain doesn't mean the faucet can submit yet: on slow machines
     // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
-    if (ours && chainReady) {
+    if (chainReady && owned()) {
       const res = await fetch(faucetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
