@@ -36,6 +36,8 @@ blueprint/plutus.json
 on-chain/plutus.json
 devnet/logs/
 devnet/yaci-cli.history
+# The process group `just dev` recorded for `just clean`
+devnet/.devnet.pgid
 # Spend trails the CLI exports (just trail)
 off-chain/trails/
 deployments/.lock

@@ -35,15 +35,18 @@ test:
 # Uses the npm-distributed CLI (`npm install -g @bloxbean/yaci-devkit`). If you
 # use the Docker distribution instead, replace the last line with the devkit
 # directory's `./bin/devkit.sh start`. See ./README.md.
+#
+# The devnet runs in a process group of its own, recorded for `clean`: with
+# job control at a terminal, so Ctrl-C still reaches it, otherwise via setsid.
 dev:
     node scripts/set-env.mjs
     @echo "Starting Yaci DevKit devnet (Ctrl-C to stop) ..."
-    yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT}
+    @if [ -t 0 ] || ! command -v setsid >/dev/null 2>&1; then set -m; sh scripts/devnet-dev.sh; else setsid sh scripts/devnet-dev.sh; fi
 
-# A devnet leaves nothing to build. `clean` stops this checkout's devnet if one
-# is still running (never another checkout's: see scripts/devnet-stop.sh) and
-# clears the connection details it published to ../.env. A no-op when nothing
-# is running.
+# A devnet leaves nothing to build. `clean` stops the devnet this checkout's
+# `dev` started, if it is still running (never any other: see
+# scripts/devnet-stop.sh), and clears the connection details it published to
+# ../.env. A no-op when nothing is running.
 clean:
     @sh scripts/devnet-stop.sh
     @node scripts/set-env.mjs --clear

@@ -48,7 +48,7 @@ esac
 
 DEVNET_PID=""
 
-# Is any of these PIDs (or `-PGID` process groups) still alive?
+# Is any of these PIDs still alive?
 any_alive() {
   for p in "$@"; do kill -0 "$p" 2>/dev/null && return 0; done
   return 1
@@ -69,32 +69,36 @@ process_tree() {
 # the `yaci-devkit` wrapper orphans the `yaci-cli` it spawned, which keeps
 # running (and restarts the node it supervises). The devnet normally runs in
 # its own process group (see below): the wrapper, yaci-cli and every component
-# (cardano-node, submit-api, ogmios, yaci-store). Signal the group, give it
-# 15s to shut down, then force it. Without a group of its own, fall back to
-# the process trees under the wrapper and under yaci-cli (found via its PID
-# file, as a Ctrl-C may already have killed the wrapper and orphaned it).
+# (cardano-node, submit-api, ogmios, yaci-store). Stop the group the way
+# `just clean` does (scripts/devnet-stop.sh). Without a group of its own, fall
+# back to the process trees under the wrapper and under yaci-cli (found via its
+# PID file, as a Ctrl-C may already have killed the wrapper and orphaned it):
+# signal them, give them 15s to shut down, then force them.
 # Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
 stop_devnet() {
   [ -n "$DEVNET_PID" ] || return 0
   if kill -0 "-$DEVNET_PID" 2>/dev/null; then
-    set -- "-$DEVNET_PID"
+    sh scripts/devnet-stop.sh "$DEVNET_PID" || true
   else
-    cli_pid=""
-    if [ -f "$YACI_PIDFILE" ]; then
-      cli_pid="$(cat "$YACI_PIDFILE")"
+    # The wrapper deletes the file when its yaci-cli closes, at any moment.
+    cli_pid="$(cat "$YACI_PIDFILE" 2>/dev/null)" || cli_pid=""
+    if [ -n "$cli_pid" ]; then
       ps -p "$cli_pid" -o comm= 2>/dev/null | grep -q yaci-cli || cli_pid=""
+      # Only this launch's: one started elsewhere, which may have rewritten
+      # the shared PID file, runs in another process group.
+      [ "$(ps -o pgid= -p "${cli_pid:-0}" 2>/dev/null | tr -d ' ')" = "$(ps -o pgid= -p $$ | tr -d ' ')" ] || cli_pid=""
     fi
     # shellcheck disable=SC2046 # one PID per word
     set -- $(process_tree "$DEVNET_PID") ${cli_pid:+$(process_tree "$cli_pid")}
+    [ "$#" -gt 0 ] || return 0
+    kill -TERM "$@" 2>/dev/null || true
+    waited=0
+    while any_alive "$@" && [ "$waited" -lt 15 ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    kill -KILL "$@" 2>/dev/null || true
   fi
-  [ "$#" -gt 0 ] || return 0
-  kill -TERM "$@" 2>/dev/null || true
-  waited=0
-  while any_alive "$@" && [ "$waited" -lt 15 ]; do
-    sleep 1
-    waited=$((waited + 1))
-  done
-  kill -KILL "$@" 2>/dev/null || true
   # The wrapper removes its PID file only when yaci-cli exits cleanly. A stale
   # one would make the next `yaci-devkit` run kill whatever process reuses
   # that PID.

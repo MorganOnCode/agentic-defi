@@ -1,18 +1,20 @@
-# Stop the devnet this checkout started, for `just clean`.
+# Stop one devnet launch: its whole process group.
 #
-# Every devnet on a machine shares ~/.yaci-cli: its PID file names whichever
-# devnet started last, and every component's command line names that folder.
-# Neither says which checkout a devnet belongs to, so stopping by them can stop
-# another checkout's devnet. A yaci-cli started by this component's `dev` or
-# `test` runs with this devnet/ folder as its working directory (it writes
-# logs/ and yaci-cli.history there), so that is what this matches.
+#   sh scripts/devnet-stop.sh        the launch `just dev` recorded in
+#                                    .devnet.pgid (for `just clean`)
+#   sh scripts/devnet-stop.sh PGID   a launch the caller made (devnet-test.sh)
 #
-# Invoked via `sh scripts/devnet-stop.sh` from devnet/ (no exec bit; see the
-# interface contract). A no-op when no devnet of this checkout is running.
+# Run from devnet/ (no exec bit; see the interface contract). Every launch
+# leads its own process group (devnet-dev.sh, devnet-test.sh) and everything it
+# starts stays in it, including a node yaci-cli restarts while shutting down.
+# A group's number is not reused while any member lives, so signalling the
+# group reaches this launch and nothing else: not another checkout's devnet,
+# nor one started by hand in this folder. The shared ~/.yaci-cli/yaci-cli.pid
+# belongs to the npm `yaci-devkit` wrapper, which removes it when its yaci-cli
+# closes; this never reads or removes it.
 set -eu
 
-HERE="$(pwd -P)"
-YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
+RECORD=.devnet.pgid
 
 # A process's working directory: /proc on Linux, lsof on macOS.
 cwd_of() {
@@ -23,50 +25,31 @@ cwd_of() {
   fi
 }
 
-# The process tree under a PID, as it is right now.
-process_tree() {
-  ps -A -o pid= -o ppid= | awk -v root="$1" '
-    { parent[$1] = $2 }
-    END {
-      keep[root] = 1
-      do { n = 0; for (p in parent) if (!(p in keep) && (parent[p] in keep)) { keep[p] = 1; n++ } } while (n)
-      for (p in keep) print p
-    }'
-}
+if [ "$#" -gt 0 ]; then
+  pgid="$1"
+else
+  pgid="$(cat "$RECORD" 2>/dev/null)" || exit 0
+  rm -f "$RECORD"
+  # A record left by a devnet that already exited can name a number since
+  # reused by an unrelated group. A launch from here runs from this folder.
+  here="$(pwd -P)"
+  mine=""
+  for pid in $(pgrep -g "$pgid" 2>/dev/null || true); do
+    if [ "$(cwd_of "$pid")" = "$here" ]; then mine=1; fi
+  done
+  [ -n "$mine" ] || exit 0
+fi
+pgrep -g "$pgid" >/dev/null 2>&1 || exit 0
 
-any_alive() {
-  for p in "$@"; do kill -0 "$p" 2>/dev/null && return 0; done
-  return 1
-}
-
-ours=""
-for pid in $(pgrep -x yaci-cli 2>/dev/null || true); do
-  if [ "$(cwd_of "$pid")" = "$HERE" ]; then ours="$ours $pid"; fi
-done
-[ -n "$ours" ] || exit 0
-
-# Collect each tree before signalling: a component whose yaci-cli exits first
-# is re-parented and could no longer be found.
-set --
-for pid in $ours; do
-  # shellcheck disable=SC2046 # one PID per word
-  set -- "$@" $(process_tree "$pid")
-done
-echo "Stopping this checkout's devnet (yaci-cli$ours) ..."
-kill -TERM "$@" 2>/dev/null || true
+echo "Stopping the devnet (process group $pgid) ..."
+# yaci-cli first: the wrapper, the group's leader, removes its PID file once
+# it sees yaci-cli close, which it cannot do if it is signalled itself. Then
+# whatever is left of the group; force it after 15s.
+pkill -TERM -g "$pgid" -x yaci-cli 2>/dev/null || true
 waited=0
-while any_alive "$@" && [ "$waited" -lt 15 ]; do
+while pgrep -g "$pgid" >/dev/null 2>&1 && [ "$waited" -lt 15 ]; do
+  kill -0 "$pgid" 2>/dev/null || kill -TERM "-$pgid" 2>/dev/null || true
   sleep 1
   waited=$((waited + 1))
 done
-kill -KILL "$@" 2>/dev/null || true
-
-# The wrapper removes its PID file only when yaci-cli exits cleanly, and a
-# later `yaci-devkit` run kills whatever PID that file names. Remove it only
-# when it names a yaci-cli stopped here; otherwise it is another devnet's.
-if [ -f "$YACI_PIDFILE" ]; then
-  named="$(cat "$YACI_PIDFILE")"
-  for pid in $ours; do
-    if [ "$named" = "$pid" ]; then rm -f "$YACI_PIDFILE"; fi
-  done
-fi
+kill -KILL "-$pgid" 2>/dev/null || true
