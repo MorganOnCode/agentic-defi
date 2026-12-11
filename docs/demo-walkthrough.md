@@ -50,8 +50,11 @@ From the repository root:
 just frontend   # the treasury console against preprod
 ```
 
-With no `.env.local`, the console reads Koios's public preprod API. To use
-your own provider key, copy the template only if you have no `.env.local` yet
+When no provider is configured, the console falls back to Koios's public
+preprod API. It looks for a provider key in the environment, in the project's
+`.env.local` and `.env`, and in `~/.config/devex-hackathon/provider.env`, so
+check the header for the provider it actually uses. To add your own key,
+copy the template only if you have no `.env.local` yet
 (`cp -n .env.example .env.local`), then set `DEMETER_API_KEY` or
 `BLOCKFROST_PROJECT_ID` in it; an existing `.env.local` keeps its settings.
 
@@ -62,13 +65,14 @@ the record the deployment wrote, and needs no wallet to show:
 |-------|------------------|
 | Header | "preprod via Koios public API" (or your provider) and the chain time |
 | Fleet | "Running: 2 agent key(s)" and the red "Freeze every agent" button |
-| Protocol fees earned | 4.55 ADA from agent-1's four refills, 1.14 ADA each, with the fee rule: 0.5% of each refill, at least 1 ADA for ADA vaults, paid in the vault's own asset. It reads "at least" because the closed agent-2's history cannot be checked as complete |
+| Protocol fees earned | The total of every refill's fee output. The original demo run's four refills paid 4.55 ADA, 1.14 ADA each; later refills raise the total (agent-1's later refill `afa84fb4…` added another 1.14 ADA), so the screen can show more. with the fee rule: 0.5% of each refill, at least 1 ADA for ADA vaults, paid in the vault's own asset. It reads "at least" because the closed agent-2's history cannot be checked as complete |
 | Waiting for your co-sign | Refills above the co-sign amount, waiting for the owner; "No refill is waiting." when the queue is empty |
 | agent-1 | Budget left of 30 ADA until the next period (fees included), Float, Loss limit (the most a stolen agent key could take before it expires), Key expires, In the vault, Owner co-signs above 10 ADA, and Recent spends with their fees |
 | agent-1, Vesting drip | Two active locks feeding the vault on a schedule: Held in them, Ready to move, Not yet releasable, and a "Move about … into the vault" button |
-| agent-2 | "Closed by the owner." and its trail download |
+| agent-2 | "Closed by the owner.", a disabled trail download (no payment out of it could be read) and a note that its history is not checked as complete |
 
-Each vault card has a "Download disbursement trail (CSV)" button: one row per
+Each vault card has a "Download disbursement trail (CSV)" button; download it
+from agent-1, since agent-2's is disabled. The CSV has one row per
 payment out of the vault, with the payee, amount, protocol fee, budget used and
 who signed, read from the transaction's key witnesses.
 
@@ -214,7 +218,7 @@ video is optional and replaces neither the pitch nor the call.
 
 | The rules ask for | Where the demo shows it |
 |-------------------|-------------------------|
-| Validators deployed to preprod, with script addresses and policy IDs in the README | Parts 1 and 2 show the addresses and every transaction; the README's preprod table lists the script addresses and the policy IDs of both vault NFTs and both Settings instances |
+| Validators deployed to preprod, with script addresses and policy IDs in the README | Parts 1 and 2 show the addresses and every transaction of the original demo run; the README's preprod table lists the script addresses and the policy IDs of both vault NFTs and both Settings instances |
 | A frontend that runs against preprod with one command and accepts a provider key, with `.env.example` | Part 1: `just frontend`, with `DEMETER_API_KEY`, `BLOCKFROST_PROJECT_ID` or `KOIOS_API_KEY` in `.env.local` |
 | `just build` and `just test` passing, devnet end-to-end tests included, and tests for the team's own validators | Part 4 |
 | Correct use of cardano-init and ContractsLibrary | The first commit is cardano-init's output; the vault is the library's smart wallet with its Settings, allow-list, fee cap and linear vesting, unmodified (part 2, steps 1 to 4 and 16) |
