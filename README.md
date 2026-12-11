@@ -92,12 +92,12 @@ is the full record, and the console reads it (`just frontend`).
 
 | What | On preprod |
 |------|------------|
-| Vault agent-1 (open, the live example) | [`addr_test1wr4pwc9qes…304uph`](https://preprod.cardanoscan.io/address/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph) |
+| Vault agent-1 (open, the live example) | [`addr_test1wr4pwc9qes…304uph`](https://preprod.cardanoscan.io/address/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph); vault NFT policy [`ea1760a0…3eab49`](https://preprod.cardanoscan.io/tokenPolicy/ea1760a0cc1b9b5660b51be5926b70204d3a89ad998a5dd4363eab49) (token `vault`) |
 | Agent-1's float | [`addr_test1qqxxp29fth…w9mzvv`](https://preprod.cardanoscan.io/address/addr_test1qqxxp29fthrwj3xfx49tyzduxrwdr3r3w5ynaygs944vlef4supk404deq32gdyun7m9vxhgcd6q27pjv62q08y0heyqw9mzvv) |
-| Vault agent-2 (closed by the owner) | [`addr_test1wq7mqjg79f…j8dd5w`](https://preprod.cardanoscan.io/address/addr_test1wq7mqjg79fm0p9xg8wv7lhq29023mu99l4qtysm33jy2nggj8dd5w) |
+| Vault agent-2 (closed by the owner) | [`addr_test1wq7mqjg79f…j8dd5w`](https://preprod.cardanoscan.io/address/addr_test1wq7mqjg79fm0p9xg8wv7lhq29023mu99l4qtysm33jy2nggj8dd5w); vault NFT policy [`3db0491e…88a9a1`](https://preprod.cardanoscan.io/tokenPolicy/3db0491e2a76f094c83b99efdc0a2bd51df0a5fd40b243718c88a9a1) (burned on close) |
 | Protocol treasury, which every refill pays | [`addr_test1qq9j9mc7lr…4n4sr3`](https://preprod.cardanoscan.io/address/addr_test1qq9j9mc7lr4m0cat8gsnwt928j2ur3tc26emnmm8sx5ckz7j2sqsdnph3llu72g9ehwkg7v8pm88yfrphsq5nw6dacds4n4sr3) |
-| Protocol fee Settings (50 bps, 1 ADA floor, 24 h change delay) | [launch transaction](https://preprod.cardanoscan.io/transaction/b17a0e332157148b67247fd43ebf8ca5f87aee52812b87fe44bf1d4704d50064) |
-| Fleet Settings (the freeze switch) | [launch transaction](https://preprod.cardanoscan.io/transaction/aff7ac94c99340abbac8465bc84fc4b640924f337211f28344a0a2be59b99e28) |
+| Protocol fee Settings (50 bps, 1 ADA floor, 24 h change delay) | [`addr_test1wzt9v8el54…4wzpcq`](https://preprod.cardanoscan.io/address/addr_test1wzt9v8el540e4wzzrvw32sywll2nk0eut7k2g8dcuwknczg4wzpcq), policy [`96561f3f…ad3c09`](https://preprod.cardanoscan.io/tokenPolicy/96561f3fa55f9ab8421b1d15408effd53b3f3c5faca41db8e3ad3c09) (token `settings`); [launch transaction](https://preprod.cardanoscan.io/transaction/b17a0e332157148b67247fd43ebf8ca5f87aee52812b87fe44bf1d4704d50064) |
+| Fleet Settings (the freeze switch) | [`addr_test1wpccg3pc0g…gyjyg9`](https://preprod.cardanoscan.io/address/addr_test1wpccg3pc0gwtgvfj4d82up3sawwz90p37n8qghxs9j77v4sgyjyg9), policy [`71844438…bde656`](https://preprod.cardanoscan.io/tokenPolicy/718444387a1cb43132ab4eae0630eb9c22bc31f4ce045cd02cbde656) (token `settings`); [launch transaction](https://preprod.cardanoscan.io/transaction/aff7ac94c99340abbac8465bc84fc4b640924f337211f28344a0a2be59b99e28) |
 | Agent-1's drip forwarder (`c2405082…`) | [registration](https://preprod.cardanoscan.io/transaction/feea8ab4aae4f267c192463800f5483a6f41c97f02d2a7f9c3bc8dbe0c56ec8d); locks [3 ADA over 1 day](https://preprod.cardanoscan.io/transaction/372974458191dcce5a9de5c934e1739e172d2e4bce40baf14501836d410ebe5c) and [3 ADA over 3 days](https://preprod.cardanoscan.io/transaction/21d9fef5782ac9d464cef10b8113384ff5adb4ab2b89f102d5ddeca760b6dbe6) |
 
 Transactions from the run, in order:
@@ -159,7 +159,13 @@ On a machine where port 3001 is taken, set `YACI_NODE_PORT` (for example
 ### Operate a vault from the command line
 
 Put test-only wallets in `off-chain/.env.local` (see
-[`off-chain/.env.example`](off-chain/.env.example)). The demo plays a team
+[`off-chain/.env.example`](off-chain/.env.example)). The repository ships the
+published preprod deployment in `deployments/preprod.json`, which the console
+and the read-only commands (`just status`, `just trail`) use as it is. To
+create a deployment of your own, move that file away first, for example
+`mv deployments/preprod.json deployments/preprod.published.json`:
+`fund-protocol` and `protocol-init` refuse to start while a deployment is
+recorded, so nothing is sent before you do. The demo plays a team
 treasury (the owner key) giving its research agent a daily budget to buy data
 from a paid API:
 

@@ -191,6 +191,12 @@ const commands: Record<string, (c: Ctx, args: string[]) => Promise<void>> = {
   /** fund-protocol <ada>: the owner sends ADA to the protocol's wallet, which pays for its Settings. */
   async "fund-protocol"(c, [amount]) {
     if (!amount) throw new Error("usage: fund-protocol <ada>");
+    // Funding is the first step of a new deployment, and protocol-init refuses
+    // to replace a recorded one: check before any ADA moves, not after.
+    const name = deploymentName(c.env);
+    if (loadDeployment(name)) {
+      throw new Error(`deployments/${name}.json already exists; move it away to start a new deployment before funding one`);
+    }
     const to = await (await protocolWallet(c)).getChangeAddress();
     const owner = await ownerWallet(c);
     if (to === (await owner.getChangeAddress())) return console.log("The protocol uses the owner's wallet; nothing to send.");
