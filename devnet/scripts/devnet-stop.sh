@@ -49,17 +49,30 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # there is no such process.
 start_of() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true; }
 
+# "GROUP START" of process $1 from one read, so both belong to the same
+# process; empty when there is no such process.
+group_start() { LC_ALL=C TZ=UTC ps -o pgid=,lstart= -p "$1" 2>/dev/null | sed 's/^ *//' || true; }
+
 # Members of the current launch seen while its group was confirmed, one
 # "PID|start time" per line.
 known=""
 
+# Remember the members of group $1, whose process $2 started at $3 was just
+# confirmed as part of the launch. The snapshot counts only if $2 is still in
+# the group with that start time once it is taken: while $2 lives, the group's
+# number cannot pass to another group, so every member read meanwhile is the
+# launch's.
 remember() {
   left="$(members "$1")" || return 1
+  staged=""
   for p in $left; do
-    st="$(start_of "$p")"
-    if [ -n "$st" ]; then known="$known
-$p|$st"; fi
+    gs="$(group_start "$p")"
+    [ "${gs%% *}" = "$1" ] || continue # exited or left the group meanwhile
+    staged="$staged
+$p|${gs#* }"
   done
+  [ "$(group_start "$2")" = "$1 $3" ] || return 1
+  known="$known$staged"
 }
 
 # Is group $1, whose leader started at $2, still the recorded launch?
@@ -70,9 +83,9 @@ identity() {
       left="$(members "$1")" || return 2
       [ -n "$left" ] || return 4
       for p in $left; do
-        st="$(start_of "$p")"
-        if [ -n "$st" ] && printf '%s\n' "$known" | grep -q -x -F "$p|$st"; then
-          remember "$1" || return 2
+        gs="$(group_start "$p")"
+        if [ "${gs%% *}" = "$1" ] && printf '%s\n' "$known" | grep -q -x -F "$p|${gs#* }"; then
+          remember "$1" "$p" "${gs#* }" || return 2
           return 0
         fi
       done
@@ -81,7 +94,7 @@ identity() {
     s="$(start_of "$1")"
     if [ -n "$s" ]; then
       [ "$s" = "$2" ] || return 1
-      remember "$1" || return 2
+      remember "$1" "$1" "$2" || return 2
       return 0
     fi
     # The leader exited between the two reads: look again.

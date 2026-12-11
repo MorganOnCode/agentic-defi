@@ -97,10 +97,6 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
-# YACI_NODE_PORT moves the devnet node off its default port (3001) on a
-# machine where something else already listens there.
-PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
-
 # Never test against a devnet this test did not start: nothing may answer on
 # the devnet's API or admin port before the launch.
 if ! node -e "
@@ -122,10 +118,10 @@ LAUNCH_ID="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 [ "${#LAUNCH_ID}" -eq 32 ] || { LAUNCH_ID=""; echo "✗ Could not make a launch id."; exit 1; }
 mkdir -p .devnet-launches
 if command -v setsid >/dev/null 2>&1; then
-  DEVNET_LAUNCH_ID="$LAUNCH_ID" nohup setsid sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+  nohup setsid sh scripts/devnet-launch.sh "$LAUNCH_ID" >"$LOG" 2>&1 &
 else
   set -m 2>/dev/null
-  DEVNET_LAUNCH_ID="$LAUNCH_ID" nohup sh scripts/devnet-launch.sh >"$LOG" 2>&1 &
+  nohup sh scripts/devnet-launch.sh "$LAUNCH_ID" >"$LOG" 2>&1 &
   set +m
 fi
 
@@ -138,21 +134,66 @@ until [ -e ".devnet-launches/$LAUNCH_ID" ]; do
   sleep 1
   waited=$((waited + 1))
 done
-LAUNCH_PGID="$(head -n 1 ".devnet-launches/$LAUNCH_ID")"
+LAUNCH_PGID="$(head -n 1 ".devnet-launches/$LAUNCH_ID")" || LAUNCH_PGID=""
+case "$LAUNCH_PGID" in
+  '' | 0* | *[!0-9]*) echo "✗ Cannot read the devnet launch's record."; exit 1 ;;
+esac
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
+# Only this launch may answer: every listener on the API and admin ports must
+# be a process of its group (ss on Linux; lsof on macOS, which sees only this
+# user's processes, so another user's listener leaves the port looking free
+# and no request is sent). The group number is passed as data, not code.
 node -e "
 const { execFileSync } = require('node:child_process');
-const started = Date.now();
-// This launch's yaci-cli must be running before every probe and top-up, or
-// whatever answers is not this devnet. Allow 10s for the wrapper to start it.
-const launchRunning = () => {
+const group = process.argv[1];
+const run = (cmd, args) => {
   try {
-    execFileSync('pgrep', ['-g', '${LAUNCH_PGID}', '-x', 'yaci-cli'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
+    return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (err) {
+    if (err.status === 1) return ''; // pgrep and lsof: no match
+    throw err;
   }
+};
+// For each listening socket on the port, the processes holding it; a socket
+// whose processes ss cannot show belongs to another user.
+const listeners = (port) => {
+  if (process.platform === 'linux') {
+    return run('ss', ['-Hltnp', 'sport = :' + port]).split('\\n').filter(Boolean)
+      .map((line) => [...line.matchAll(/pid=(\\d+)/g)].map((m) => m[1]));
+  }
+  return run('lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-t']).split(/\\s+/).filter(Boolean)
+    .map((pid) => [pid]);
+};
+// 'ours', 'starting' (a port has no listener yet), 'foreign' or 'ended'.
+const ownership = () => {
+  const ours = new Set(run('pgrep', ['-g', group]).split(/\\s+/).filter(Boolean));
+  if (ours.size === 0) return 'ended';
+  let state = 'ours';
+  for (const port of [8080, 10000]) {
+    const sockets = listeners(port);
+    if (sockets.some((pids) => pids.length === 0 || pids.some((pid) => !ours.has(pid)))) return 'foreign';
+    if (sockets.length === 0) state = 'starting';
+  }
+  return state;
+};
+const owned = () => {
+  let state;
+  try {
+    state = ownership();
+  } catch (err) {
+    console.error('could not check which processes serve the devnet ports: ' + err.message);
+    process.exit(1);
+  }
+  if (state === 'ended') {
+    console.error('the devnet launch ended before it was ready');
+    process.exit(1);
+  }
+  if (state === 'foreign') {
+    console.error('another process serves port 8080 or 10000, not this devnet launch');
+    process.exit(1);
+  }
+  return state === 'ours';
 };
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
@@ -166,16 +207,10 @@ let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
 const probe = async () => {
-  if (!launchRunning()) {
-    if (Date.now() - started > 10000) {
-      console.error('the devnet launch has no yaci-cli running: it exited or did not start');
-      process.exit(1);
-    }
-    setTimeout(probe, 1000);
-    return;
-  }
   try {
-    if (!chainReady) {
+    if (!owned()) {
+      // Still starting: nothing is sent until this launch holds both ports.
+    } else if (!chainReady) {
       const [res, admin] = await Promise.all([
         fetch(url, { signal: AbortSignal.timeout(5000) }),
         fetch(adminUrl, { signal: AbortSignal.timeout(5000) }),
@@ -196,11 +231,7 @@ const probe = async () => {
     // A moving chain doesn't mean the faucet can submit yet: on slow machines
     // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
-    if (chainReady) {
-      if (!launchRunning()) {
-        console.error('the devnet launch has no yaci-cli running: it exited');
-        process.exit(1);
-      }
+    if (chainReady && owned()) {
       const res = await fetch(faucetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -222,7 +253,7 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" || { echo "✗ Devnet did not become ready."; exit 1; }
+" "$LAUNCH_PGID" || { echo "✗ Devnet did not become ready."; exit 1; }
 
 # Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
 # standalone smoke test.
