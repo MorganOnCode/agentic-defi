@@ -9,6 +9,7 @@ import {
   Drip,
   dripSummary,
   DustLink,
+  mappingUtxos,
   demeterUrl,
   type DeploymentRecord,
   feeCarrierLovelace,
@@ -135,6 +136,7 @@ async function agentCard(
   now: number,
   history: VaultHistory,
   vesting: Promise<UTxO[]>,
+  mapping: Promise<UTxO[]>,
 ): Promise<HTMLElement> {
   const spends = history.spends;
   const vault = new Vault(input, v, contextOf(d));
@@ -142,7 +144,8 @@ async function agentCard(
   const card = h("section", { class: "card agent" }, h("h3", {}, v.name));
   if (!state) {
     // A closed vault keeps its trail: the treasury's record outlives it.
-    card.append(h("p", { class: "muted" }, "Closed by the owner."), trailDownload(v.name, history));
+    // Its NIGHT and any link outlive it too, and stay the owner's to recover.
+    card.append(h("p", { class: "muted" }, "Closed by the owner."), trailDownload(v.name, history), dustSection(vault, mapping));
     return card;
   }
   const unit = unitOf(v.budget);
@@ -192,7 +195,7 @@ async function agentCard(
   if (spends.length === 0) list.append(h("li", { class: "muted" }, "No spends yet."));
   card.append(h("h4", {}, "Recent spends"), list, trailDownload(v.name, history));
   if (unit === "lovelace") card.append(dripSection(vault, now, vesting));
-  card.append(dustSection(vault));
+  card.append(dustSection(vault, mapping));
   return card;
 }
 
@@ -202,15 +205,14 @@ async function agentCard(
  * generated is Midnight's to say and shows in the agent's Midnight wallet.
  * Filled in on its own, so it never holds up the rest of the card.
  */
-function dustSection(vault: Vault): HTMLElement {
+function dustSection(vault: Vault, mapping: Promise<UTxO[]>): HTMLElement {
   const title = "Midnight DUST link";
   const box = h("div", { class: "dust" }, h("h4", {}, title), h("p", { class: "muted" }, "Reading the link…"));
   void (async () => {
     try {
       const link = new DustLink(input, vault);
-      const s = await link.status();
-      const night = s.held.filter((a) => a.unit !== "lovelace");
-      const linked = s.entries.filter((e) => e.authentic);
+      const s = await link.status(await mapping);
+      const linked = s.linked;
       box.replaceChildren(
         h("h4", {}, title),
         h(
@@ -221,11 +223,15 @@ function dustSection(vault: Vault): HTMLElement {
             ? h("dd", { class: "muted" }, "no DUST address (just dust-link in off-chain/)")
             : h("dd", { class: "mono" }, linked.map((e) => short(e.dustAddress)).join(", ")),
           h("dt", {}, "NIGHT held"),
-          h("dd", {}, night.length === 0 ? "none" : night.map((a) => `${a.quantity} ${short(a.unit)}`).join(", ")),
+          h("dd", {}, s.night === 0n ? "none" : `${s.night} test cNIGHT in ${s.nightOutputs} output${s.nightOutputs === 1 ? "" : "s"}`),
           h("dt", {}, "NIGHT address"),
           h("dd", { class: "mono" }, short(s.nightAddress)),
         ),
-        h("p", { class: "muted" }, "DUST pays the agent's Midnight fees only; its Cardano fees stay in ADA. Only the owner links, moves or removes the link."),
+        h(
+          "p",
+          { class: "muted" },
+          "Whether Midnight credits DUST to this link is Midnight's to decide and shows in the agent's Midnight wallet. DUST pays Midnight fees only; Cardano fees stay in ADA. Only the owner links, moves or removes the link.",
+        ),
       );
     } catch (err) {
       box.replaceChildren(h("h4", {}, title), h("p", { class: "bad" }, `The link could not be read: ${(err as Error).message}`));
@@ -484,11 +490,14 @@ async function render(): Promise<void> {
   // card's drip panel and awaited by none of the panels above.
   const vesting = vestingUtxos(input, network === "mainnet" ? 1 : 0);
   vesting.catch(() => {});
+  // Likewise one read of Midnight's mapping address for every card's DUST link.
+  const mapping = mappingUtxos(input, network === "mainnet" ? 1 : 0);
+  mapping.catch(() => {});
   const [fleet, fees, pending, ...agents] = await Promise.all([
     fleetPanel(d),
     feesPanel(d, historyByVault),
     pendingPanel(d, now),
-    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!, vesting)),
+    ...d.vaults.map((v) => agentCard(d, v, now, historyByVault.get(v.name)!, vesting, mapping)),
   ]);
   app.replaceChildren(
     h(
