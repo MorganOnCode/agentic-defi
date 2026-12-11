@@ -45,7 +45,7 @@ LAUNCH=""
 # it supervises). Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
 stop_devnet() {
   [ -n "$LAUNCH" ] || return 0
-  sh scripts/devnet-stop.sh "$LAUNCH" || true
+  sh scripts/devnet-stop.sh "$LAUNCH"
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -60,7 +60,9 @@ teardown() {
     tail -n 80 "$LOG" 2>/dev/null | grep -v -i -E 'skey|signing ?key|payment key|staking key|_sk1|private|mnemonic|xprv|cborhex' || true
   fi
   echo "Tearing down the ephemeral devnet ..."
-  stop_devnet
+  if ! stop_devnet; then
+    [ "$status" -ne 0 ] || status=1
+  fi
   exit "$status"
 }
 trap teardown EXIT
@@ -72,12 +74,15 @@ trap 'teardown 143' TERM
 PORT_ARGS="${YACI_NODE_PORT:+--port $YACI_NODE_PORT}"
 
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
-# Mark the launch and record it before it starts, so teardown, or a later
-# `just clean` if this script is killed outright, stops exactly this devnet.
+# Mark the launch with a token, so teardown, or a later `just clean` if this
+# script is killed outright, stops exactly this devnet. The process carrying
+# the token writes the record itself and then becomes the wrapper, so the
+# record never exists without a process that carries its token.
 LAUNCH="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+[ "${#LAUNCH}" -eq 32 ] || { echo "✗ Could not make a launch token."; exit 1; }
 mkdir -p .devnet-launches
-: > ".devnet-launches/$LAUNCH"
-DEVNET_LAUNCH="$LAUNCH" nohup yaci-devkit up --enable-yaci-store $PORT_ARGS >"$LOG" 2>&1 &
+# shellcheck disable=SC2016,SC2086 # expanded by the inner sh; PORT_ARGS is empty or two words
+DEVNET_LAUNCH="$LAUNCH" nohup sh -c ': > ".devnet-launches/$DEVNET_LAUNCH" && exec yaci-devkit up --enable-yaci-store "$@"' sh $PORT_ARGS >"$LOG" 2>&1 &
 
 echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
 node -e "
