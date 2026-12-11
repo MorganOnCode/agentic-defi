@@ -130,3 +130,23 @@ describe("the Blockfrost key stays with its own endpoint", () => {
     }
   });
 });
+
+describe("a run pinned to one Blockfrost endpoint", () => {
+  it("refuses another endpoint, though both read alike by name", () => {
+    const first = describeConnection(withProviderFile([`BLOCKFROST_PROJECT_ID=${KEY}`, `BLOCKFROST_URL=${URL}`]));
+    // A later process of the same run: a fresh environment holding only the pin.
+    for (const k of keys) delete process.env[k];
+    process.env.CARDANO_NETWORK = "preprod";
+    process.env.CARDANO_INIT_EXPECT_CONNECTION = first;
+    const dir = mkdtempSync(join(tmpdir(), "provider-env-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "provider.env"), `BLOCKFROST_PROJECT_ID=${KEY}\nBLOCKFROST_URL=https://another-port.example\n`, { mode: 0o600 });
+    expect(() => loadEnv([join(dir, "provider.env")])).toThrow("stopping");
+    expect(first).not.toContain(URL);
+    expect(first).not.toContain(KEY);
+  });
+
+  it("refuses a provider file whose URL is not https before anything uses it", () => {
+    expect(() => withProviderFile([`BLOCKFROST_PROJECT_ID=${KEY}`, "BLOCKFROST_URL=http://blockfrost-preprod.example-port.demeter.run"])).toThrow("https://");
+  });
+});

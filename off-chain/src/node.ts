@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -13,7 +13,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
-import { blockfrostAt, blockfrostUrlServes, demeterUrl } from "./providers.js";
+import { blockfrostAt, blockfrostUrlServes, demeterUrl, httpsBaseUrl } from "./providers.js";
 import { mergeEnvSources, providerEnvFile, readEnvFile } from "./provider-env.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
@@ -77,7 +77,7 @@ export function loadEnv(envFiles = ["../.env", "../.env.local", ".env.local", ".
   } else if (env("DEMETER_API_KEY")) {
     provider = { kind: "blockfrost", url: demeterUrl(network, env("DEMETER_API_KEY")) };
   } else if (env("BLOCKFROST_URL") && env("BLOCKFROST_PROJECT_ID") && blockfrostUrlServes(env("BLOCKFROST_NETWORK"), network)) {
-    provider = { kind: "blockfrost-url", url: env("BLOCKFROST_URL"), key: env("BLOCKFROST_PROJECT_ID") };
+    provider = { kind: "blockfrost-url", url: httpsBaseUrl(env("BLOCKFROST_URL")), key: env("BLOCKFROST_PROJECT_ID") };
   } else if (env("BLOCKFROST_PROJECT_ID") && !env("BLOCKFROST_URL")) {
     // A key that belongs to a BLOCKFROST_URL is not a blockfrost.io project id.
     provider = { kind: "blockfrost-key", projectId: env("BLOCKFROST_PROJECT_ID") };
@@ -123,14 +123,21 @@ export function describeProvider(config: ProviderConfig): string {
     case "yaci":
       return `local devnet at ${config.url}`;
     case "blockfrost":
-      return "Demeter (Blockfrost-compatible)";
+      return `Demeter (Blockfrost-compatible) ${endpointId(config)}`;
     case "blockfrost-key":
-      return "Blockfrost";
+      return `Blockfrost ${endpointId(config)}`;
     case "blockfrost-url":
-      return "Blockfrost-compatible API at BLOCKFROST_URL";
+      return `Blockfrost-compatible API at BLOCKFROST_URL ${endpointId(config)}`;
     case "koios":
-      return config.token ? "Koios (with key)" : "Koios public API";
+      return config.token ? `Koios (with key) ${endpointId(config)}` : "Koios public API";
   }
+}
+
+// Two keyed endpoints read alike by name; this short digest of the address
+// and key tells them apart, so a pinned run (CARDANO_INIT_EXPECT_CONNECTION)
+// refuses another endpoint, without printing either.
+function endpointId(config: ProviderConfig): string {
+  return `[endpoint ${createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 12)}]`;
 }
 
 /**

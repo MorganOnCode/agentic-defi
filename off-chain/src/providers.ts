@@ -8,13 +8,11 @@ export function demeterUrl(network: "preview" | "preprod" | "mainnet", apiKey: s
 }
 
 /**
- * A Blockfrost-compatible API at its own base URL, such as a Demeter port,
- * which takes its key in the dmtr-api-key header. Mesh sends no key for a
- * base URL, so the header is set on its HTTP client here.
+ * BLOCKFROST_URL as an absolute https:// base URL, or an error. Mesh reads
+ * any text not starting with "http" or "/" as a blockfrost.io project id,
+ * and plain HTTP would carry the key in the clear.
  */
-export function blockfrostAt(url: string, key: string): BlockfrostProvider {
-  // Mesh reads any text not starting with "http" or "/" as a blockfrost.io
-  // project id, and plain HTTP would carry the key in the clear.
+export function httpsBaseUrl(url: string): string {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -22,7 +20,16 @@ export function blockfrostAt(url: string, key: string): BlockfrostProvider {
     throw new Error("BLOCKFROST_URL must be an absolute https:// address");
   }
   if (parsed.protocol !== "https:") throw new Error("BLOCKFROST_URL must be an absolute https:// address");
-  const provider = new BlockfrostProvider(parsed.href.replace(/\/$/, ""));
+  return parsed.href.replace(/\/$/, "");
+}
+
+/**
+ * A Blockfrost-compatible API at its own base URL, such as a Demeter port,
+ * which takes its key in the dmtr-api-key header. Mesh sends no key for a
+ * base URL, so the header is set on its HTTP client here.
+ */
+export function blockfrostAt(url: string, key: string): BlockfrostProvider {
+  const provider = new BlockfrostProvider(httpsBaseUrl(url));
   const http = (provider as unknown as {
     _axiosInstance: { defaults: { headers: { common: Record<string, string> }; adapter: unknown; fetchOptions: unknown; maxRedirects: number } };
   })._axiosInstance;
