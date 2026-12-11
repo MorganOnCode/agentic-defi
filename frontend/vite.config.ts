@@ -10,15 +10,24 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 // holds a key or sits between the agents and the chain.
 
 const root = resolve(__dirname, "..");
-const network = (process.env.CARDANO_NETWORK ?? readEnvNetwork() ?? "preprod").trim();
 
-function readEnvNetwork(): string | undefined {
-  const path = resolve(root, ".env");
-  if (!existsSync(path)) return undefined;
-  return /^CARDANO_NETWORK=(.*)$/m.exec(readFileSync(path, "utf-8"))?.[1];
+// The one network the page shows, the deployment record it reads and the
+// Koios relay it talks to; each Koios address is fixed per network.
+const KOIOS = { preprod: "https://preprod.koios.rest", preview: "https://preview.koios.rest", mainnet: "https://api.koios.rest" };
+type Network = keyof typeof KOIOS;
+
+function networkOf(value: string | undefined): Network {
+  const name = (value ?? "preprod").trim();
+  if (!(name in KOIOS)) throw new Error(`CARDANO_NETWORK must be one of ${Object.keys(KOIOS).join(", ")}, not "${name}"`);
+  return name as Network;
 }
 
-function localFiles(): Plugin {
+// Request headers the relay passes to Koios: no cookie, origin or referer of
+// the local page leaves the machine, and an API key reaches Koios only as the
+// provider's own Authorization header.
+const KOIOS_REQUEST_HEADERS = new Set(["accept", "accept-encoding", "authorization", "content-length", "content-type", "host"]);
+
+function localFiles(network: Network): Plugin {
   // The CLI queues refills per deployment; ids are transaction hashes only.
   const pendingDir = resolve(root, "off-chain", "pending", network);
   const pendingId = /^[0-9a-f]{64}$/;
@@ -71,12 +80,16 @@ function localFiles(): Plugin {
 const PROVIDER_KEYS = ["DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID", "KOIOS_API_KEY"] as const;
 
 export default defineConfig(({ command, mode }) => {
+  // loadEnv reads .env, .env.local and the mode files under the process
+  // environment, which wins: the same order for the page and the relay.
   const env = loadEnv(mode, root, "");
+  const network = networkOf(env.CARDANO_NETWORK);
   const keys = command === "serve" ? Object.fromEntries(PROVIDER_KEYS.map((k) => [k, (env[k] ?? "").trim()])) : {};
   return {
     envDir: root,
-    envPrefix: ["CARDANO_NETWORK"],
-    define: { __PROVIDER_KEYS__: JSON.stringify(keys) },
+    // No variable reaches the page by prefix; the network and keys go through define.
+    envPrefix: ["AGENT_CONSOLE_UNUSED_"],
+    define: { __PROVIDER_KEYS__: JSON.stringify(keys), __NETWORK__: JSON.stringify(network) },
     plugins: [nodePolyfills({
         include: ["buffer", "crypto", "stream", "util", "events", "process"],
         // With globals on, the plugin rewrites imports in the linked ../off-chain
@@ -84,7 +97,7 @@ export default defineConfig(({ command, mode }) => {
         // off-chain/node_modules where the plugin is not installed and the build
         // fails. src/globals.ts sets the globals instead.
         globals: { Buffer: false, global: false, process: false },
-      }), localFiles()],
+      }), localFiles(network)],
     server: {
       port: Number(process.env.FRONTEND_PORT ?? 5173),
       host: "127.0.0.1",
@@ -92,9 +105,17 @@ export default defineConfig(({ command, mode }) => {
       // cannot read it directly; the dev server relays it under /koios.
       proxy: {
         "/koios": {
-          target: `https://${network === "mainnet" ? "api" : network}.koios.rest`,
+          target: KOIOS[network],
           changeOrigin: true,
           rewrite: (path: string) => path.replace(/^\/koios/, ""),
+          configure: (proxy) => {
+            proxy.on("proxyReq", (req) => {
+              for (const name of req.getHeaderNames()) if (!KOIOS_REQUEST_HEADERS.has(name)) req.removeHeader(name);
+            });
+            proxy.on("proxyRes", (res) => {
+              delete res.headers["set-cookie"];
+            });
+          },
         },
       },
     },

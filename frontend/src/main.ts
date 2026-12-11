@@ -41,8 +41,9 @@ import { connectWallet, type ConnectedWallet, installedWallets, signAndSubmitPar
 // protocol fees the treasury has earned. Reads the chain through the provider
 // key given in the root .env.local (Demeter or Blockfrost) or Koios's public API.
 
-const env = import.meta.env as Record<string, string | undefined>;
-const network = (env.CARDANO_NETWORK ?? "preprod").trim() as "preprod" | "preview" | "mainnet";
+// Validated by vite.config.ts, which also picks the deployment record and the Koios relay from it.
+declare const __NETWORK__: "preprod" | "preview" | "mainnet";
+const network = __NETWORK__;
 // Set by vite.config.ts for the local dev server only; empty in a built bundle.
 declare const __PROVIDER_KEYS__: Partial<Record<"DEMETER_API_KEY" | "BLOCKFROST_PROJECT_ID" | "KOIOS_API_KEY", string>>;
 const demeterKey = __PROVIDER_KEYS__.DEMETER_API_KEY ?? "";
