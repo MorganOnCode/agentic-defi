@@ -103,7 +103,7 @@ vertical short on any short-video service.
 
 | Time | Narration | On-screen text | Shot and B-roll notes |
 |------|-----------|----------------|-----------------------|
-| 0:00 to 0:03 | **"One leaked key empties an agent's hot wallet."** | **A KEY HAS NO LIMIT** (big, white on red, slams in on the first word) | Hard open, no logo, no greeting. Face to camera, tight, or a terminal with a blinking cursor. Cut on the word "wallet". |
+| 0:00 to 0:03 | **"One leaked key drains an AI agent's wallet."** | **A KEY HAS NO LIMIT** (big, white on red, slams in on the first word) | Hard open, no logo, no greeting. Face to camera, tight, or a terminal with a blinking cursor. Cut on the word "wallet". |
 | 0:03 to 0:12 | "An agent that pays needs a key, and a key has no limit. Or a service holds it and applies limits off-chain." | "A key has no limit" then "Or trust a service that holds it" | Two quick cuts: a plain wallet icon with the treasury total, then a padlock held by a third party. Draw both in the editor. |
 | 0:12 to 0:20 | "So give the agent a budget, not the treasury. Thirty ADA a day out of its vault, enforced by the chain." | **BUDGET, NOT THE TREASURY**, then "30 ADA / day from the vault" | Punch in to the console's agent-1 card, "Budget left" and "Loss limit" highlighted with a box. |
 | 0:20 to 0:30 | "I'll ask the vault for a hundred ADA, using the agent's test key. Watch." | `just try agent-1 100` | Screen recording, typed live; show the command and its output only, never the key. Hold the cursor half a second before Enter. |
