@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -244,7 +245,25 @@ describe("requests to a shared Blockfrost key", () => {
     const receipt = `the provider answered 429 to the submit and could not confirm transaction ${TX_HASH}; its outcome is unknown`;
     expect(failureText(raw)).toBe(receipt);
     expect(failureText(wrapped)).toBe(receipt);
-  }, 15_000);
+
+    // How the CLI and the demo agent end on it: a separate process that fails
+    // with that wrapped refusal prints the receipt once, no cause, and exits 1.
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `import { TxPlanError } from "@meshsdk/transaction";
+         import { failAndExit } from "./src/node.ts";
+         failAndExit(new TxPlanError("SUBMIT_FAILED", process.env.WRAPPER_WORDS, { cause: process.env.PROVIDER_ERROR }));`,
+      ],
+      { encoding: "utf8", env: { ...process.env, WRAPPER_WORDS: wrapped.message, PROVIDER_ERROR: String(raw) } },
+    );
+    expect(child.status).toBe(1);
+    expect(child.stderr).toBe(`${receipt}\n`);
+  }, 30_000);
 
   it("keeps any other error's own message, BigInt details included", () => {
     // As Mesh reports a funding failure: details with lovelace as BigInt.

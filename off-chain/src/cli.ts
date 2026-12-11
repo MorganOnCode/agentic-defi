@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { type BuiltTx, type MeshWallet, type NetworkInput, output, ScriptEvaluationError, type ScriptFailure, TxBuilder } from "@meshsdk/core";
 
 import { AgentClient, cosignAndSubmit, floatHoldings, type PendingCosign } from "./agent.js";
-import { failureText } from "./providers.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { Drip, dripSummary, releasable } from "./drip.js";
 import { trailFileName, trailFiles, vaultHistory } from "./history.js";
@@ -16,6 +15,7 @@ import {
   ensureAgentKey,
   loadAgentKeys,
   loadDeployment,
+  failAndExit,
   loadEnv,
   newMnemonic,
   pendingPath,
@@ -589,7 +589,4 @@ async function main(): Promise<void> {
   await run(await context(), args);
 }
 
-main().catch((err) => {
-  console.error(failureText(err));
-  process.exit(1);
-});
+main().catch(failAndExit);

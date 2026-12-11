@@ -13,7 +13,7 @@ import {
 
 import { type DeploymentRecord, parseDeployment, serializeDeployment } from "./deployment.js";
 import { isPendingId, type PendingCosign, queueRow, type QueueRow } from "./agent.js";
-import { blockfrostAt, blockfrostUrlServes, DEFAULT_PER_SECOND, demeterUrl, httpsBaseUrl, pacedBlockfrost, requestRate } from "./providers.js";
+import { blockfrostAt, blockfrostUrlServes, DEFAULT_PER_SECOND, demeterUrl, failureText, httpsBaseUrl, pacedBlockfrost, requestRate } from "./providers.js";
 import { mergeEnvSources, providerEnvFile, readEnvFile } from "./provider-env.js";
 
 // Node-only helpers: configuration from the environment, the chain provider,
@@ -431,4 +431,15 @@ export async function topupOnDevnet(provider: ChainProvider, address: string, ad
     return true;
   }
   return false;
+}
+
+/**
+ * End a command that failed: print the error once, as failureText reads it,
+ * and exit with status 1. An uncaught error would also print its cause, which
+ * for an unknown submit is Mesh's advice about calling submit() again on the
+ * same object, an operation a person repeating the command is not doing.
+ */
+export function failAndExit(err: unknown): never {
+  console.error(failureText(err));
+  process.exit(1);
 }
