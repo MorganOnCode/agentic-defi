@@ -73,11 +73,17 @@ fi
 real_home=$HOME
 own_home="$(pwd)/.devnet-home/$id"
 gone() {
-  rm -f "$rec"
   rm -rf "$own_home"
+  rm -f "$rec"
   refuse "$1"
 }
-mkdir -p "$own_home/.yaci-cli" || gone "Could not create $own_home; not starting the devnet."
+# mkdir without -p fails on a folder that is already there: a launch never
+# adopts, or later removes, a home it did not make.
+if ! { mkdir -p .devnet-home && mkdir "$own_home"; }; then
+  rm -f "$rec"
+  refuse "Could not create $own_home, or it already exists; not starting the devnet."
+fi
+mkdir "$own_home/.yaci-cli" || gone "Could not create $own_home/.yaci-cli; not starting the devnet."
 if [ -e "$real_home/.yaci-cli/devkit.properties" ]; then
   ln -s "$real_home/.yaci-cli/devkit.properties" "$own_home/.yaci-cli/devkit.properties" ||
     gone "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."

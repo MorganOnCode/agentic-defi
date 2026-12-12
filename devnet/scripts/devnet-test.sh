@@ -42,6 +42,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 LAUNCH_ID=""
+REGISTERED=""
 PROXY_STATE=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
@@ -59,6 +60,17 @@ stop_devnet() {
   if [ ! -d .devnet-launches ] || [ ! -r .devnet-launches ] || [ ! -x .devnet-launches ]; then
     echo "✗ Cannot read .devnet-launches; could not confirm the devnet launch stopped."
     return 1
+  fi
+  # Once registered, the launch is stopped through its record. A missing
+  # record then means another caller (`just clean`, or a new `just dev`)
+  # already stopped it; cancelling would only wait for a start that is over.
+  if [ -n "$REGISTERED" ]; then
+    if [ ! -e "$rec" ]; then
+      echo "The devnet launch was already stopped and its record removed."
+      return 0
+    fi
+    sh scripts/devnet-stop.sh "$LAUNCH_ID"
+    return
   fi
   : > "$rec.cancel"
   waited=0
@@ -149,6 +161,7 @@ until [ -e ".devnet-launches/$LAUNCH_ID" ]; do
 done
 LAUNCH_PGID="$(sed -n 1p ".devnet-launches/$LAUNCH_ID")" || LAUNCH_PGID=""
 LAUNCH_STARTED="$(sed -n 2p ".devnet-launches/$LAUNCH_ID")" || LAUNCH_STARTED=""
+REGISTERED=1
 case "$LAUNCH_PGID" in
   '' | 0* | *[!0-9]*) echo "✗ Cannot read the devnet launch's record."; exit 1 ;;
 esac

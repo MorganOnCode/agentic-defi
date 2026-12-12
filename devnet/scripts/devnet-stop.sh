@@ -183,10 +183,16 @@ elif [ -d "$DIR" ]; then
 else
   set --
 fi
-# The launch has ended: forget its record and its wrapper home.
+# The launch has ended: forget its wrapper home, then its record, so a home
+# that cannot be removed keeps the record and the next clean tries again.
 retire() {
+  rm -rf ".devnet-home/$id" 2>/dev/null || true
+  if [ -e ".devnet-home/$id" ]; then
+    echo "✗ Could not remove .devnet-home/$id; kept its record so the next 'just clean' tries again."
+    status=1
+    return 0
+  fi
   rm -f "$rec"
-  rm -rf ".devnet-home/$id"
 }
 for id in "$@"; do
   # Records only: not ID.tmp, ID.cancel or ID.refused.
