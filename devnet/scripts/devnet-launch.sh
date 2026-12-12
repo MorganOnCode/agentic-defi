@@ -44,49 +44,49 @@ refuse() {
 if [ "${1:-}" = --publish ]; then
   sh scripts/devnet-stop.sh || refuse "Could not stop this checkout's running devnet; not starting another."
 fi
-# One fixed time format, which devnet-stop.sh reads back the same way.
-started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
-[ -n "$started" ] || refuse "Could not read this launch's start time; not starting the devnet."
-printf '%s\n%s\n' "$$" "$started" > "$rec.$$.tmp"
-# ln, unlike mv, fails when the name is taken: one record per id.
-if ! ln "$rec.$$.tmp" "$rec" 2>/dev/null; then
-  rm -f "$rec.$$.tmp"
-  echo "✗ Launch id $id is already in use; not starting the devnet."
-  exit 1
-fi
-rm -f "$rec.$$.tmp"
-if [ -e "$rec.cancel" ]; then
-  rm -f "$rec"
-  refuse "Cancelled before it started."
-fi
 # Each launch keeps its own yaci-devkit PID file. The npm wrapper writes it
 # as $HOME/.yaci-cli/yaci-cli.pid, kills whatever process it names when it
 # starts, and deletes it when its yaci-cli closes, so a file two launches
 # share lets one launch's start or stop act on the other's devnet. The
-# wrapper therefore runs with HOME set to devnet/.devnet-home/ID, made only
-# now that this launch holds its record, used by no other launch, in this
-# checkout or another, and removed with the record by devnet-stop.sh; a file a
-# crash leaves there is never read again. The user's
+# wrapper therefore runs with HOME set to devnet/.devnet-home/ID, which this
+# launch creates before it publishes its record, so a record always names a
+# home its own launch made; no other launch, in this checkout or another, uses
+# it, devnet-stop.sh removes it with the record, and a file a crash leaves
+# there is never read again. The user's
 # ~/.yaci-cli/devkit.properties still applies through a link, and yaci-cli
 # keeps its downloads and data in the real ~/.yaci-cli unless that file or
 # YACI_CLI_HOME names another place.
 real_home=$HOME
 own_home="$(pwd)/.devnet-home/$id"
+# Removes the home first: a record whose home is still there stays, so the
+# next clean retries.
 gone() {
-  rm -rf "$own_home"
-  rm -f "$rec"
+  rm -rf "$own_home" && rm -f "$rec"
   refuse "$1"
 }
 # mkdir without -p fails on a folder that is already there: a launch never
 # adopts, or later removes, a home it did not make.
-if ! { mkdir -p .devnet-home && mkdir "$own_home"; }; then
-  rm -f "$rec"
+{ mkdir -p .devnet-home && mkdir "$own_home"; } ||
   refuse "Could not create $own_home, or it already exists; not starting the devnet."
-fi
 mkdir "$own_home/.yaci-cli" || gone "Could not create $own_home/.yaci-cli; not starting the devnet."
 if [ -e "$real_home/.yaci-cli/devkit.properties" ]; then
   ln -s "$real_home/.yaci-cli/devkit.properties" "$own_home/.yaci-cli/devkit.properties" ||
     gone "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."
+fi
+# One fixed time format, which devnet-stop.sh reads back the same way.
+started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
+[ -n "$started" ] || gone "Could not read this launch's start time; not starting the devnet."
+printf '%s\n%s\n' "$$" "$started" > "$rec.$$.tmp"
+# ln, unlike mv, fails when the name is taken: one record per id.
+if ! ln "$rec.$$.tmp" "$rec" 2>/dev/null; then
+  rm -f "$rec.$$.tmp"
+  rm -rf "$own_home"
+  echo "✗ Launch id $id is already in use; not starting the devnet."
+  exit 1
+fi
+rm -f "$rec.$$.tmp"
+if [ -e "$rec.cancel" ]; then
+  gone "Cancelled before it started."
 fi
 if [ -z "${YACI_CLI_HOME:-}" ] &&
   ! grep -Eq '^[[:space:]]*yaci\.cli\.home([[:space:]=:]|$)' "$real_home/.yaci-cli/devkit.properties" 2>/dev/null; then

@@ -61,16 +61,12 @@ stop_devnet() {
     echo "✗ Cannot read .devnet-launches; could not confirm the devnet launch stopped."
     return 1
   fi
-  # Once registered, the launch is stopped through its record. A missing
-  # record then means another caller (`just clean`, or a new `just dev`)
-  # already stopped it; cancelling would only wait for a start that is over.
-  if [ -n "$REGISTERED" ]; then
-    if [ ! -e "$rec" ]; then
-      echo "The devnet launch was already stopped and its record removed."
-      return 0
-    fi
-    sh scripts/devnet-stop.sh "$LAUNCH_ID"
-    return
+  # Once registered, a missing record means another caller (`just clean`, or
+  # a new `just dev`) already stopped this launch; waiting for it to register
+  # or refuse would only wait for a start that is over.
+  if [ -n "$REGISTERED" ] && [ ! -e "$rec" ]; then
+    echo "The devnet launch was already stopped and its record removed."
+    return 0
   fi
   : > "$rec.cancel"
   waited=0
@@ -83,7 +79,7 @@ stop_devnet() {
     sh scripts/devnet-stop.sh "$LAUNCH_ID" || r=$?
     # Keep $rec.cancel unless stopped: a launch paused before its own check
     # still refuses.
-    [ "$r" -ne 0 ] || rm -f "$rec.cancel"
+    [ "$r" -ne 0 ] || rm -f "$rec.cancel" "$rec.refused"
     return "$r"
   fi
   if [ -e "$rec.refused" ]; then
