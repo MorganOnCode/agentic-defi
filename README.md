@@ -1,5 +1,7 @@
 # devex-hackathon: budget accounts for treasuries that let AI agents spend
 
+[![CI](https://github.com/MorganOnCode/agentic-defi/actions/workflows/ci.yml/badge.svg)](https://github.com/MorganOnCode/agentic-defi/actions/workflows/ci.yml)
+
 **Give the agent a budget, not the treasury.**
 
 A DAO or team treasury that lets an AI agent pay for APIs, data or compute has

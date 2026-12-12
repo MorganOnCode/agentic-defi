@@ -23,6 +23,11 @@ wait until the chain is advancing and the faucet can fund an address → run
 `integration.test.mjs` → always tear down). `just dev` is only for interactive
 work where you want a devnet to stay up.
 
+The project's CI workflow (`.github/workflows/ci.yml`) runs the root `just test`
+with `CARDANO_INIT_REQUIRE_DEVNET=1`, so a missing or unready devnet fails the
+run instead of skipping, and sets `DEVNET_READY_TIMEOUT=600` (seconds; the
+default is 150) because a fresh runner first downloads the devnet components.
+
 ## How off-chain connects to it
 
 `just dev` writes the standard connection keys into the shared `../.env`:
