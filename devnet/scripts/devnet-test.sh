@@ -39,6 +39,8 @@ fi
 . scripts/proc-start.sh
 LAUNCH_ID=""
 REGISTERED=""
+CLIENTS_PID=""
+CLIENTS_STARTED=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -104,19 +106,24 @@ teardown() {
   status=${1:-$?}
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
   # Interrupted while the clients run (see below): stop them too, as a
-  # Ctrl-C would if they shared this script's process group. They start only
-  # after writing their group's identity to devnet-clients-id in the launch's
-  # folder and then finding no devnet-clients-cancel there, so this writes
-  # devnet-clients-cancel before reading devnet-clients-id: either they see it
-  # and stop, or their group is named there, and it is signalled only while
-  # its leader still has that number and start.
-  if [ -n "$LAUNCH_ID" ] && [ -d ".devnet-home/$LAUNCH_ID" ]; then
-    (: > ".devnet-home/$LAUNCH_ID/devnet-clients-cancel") 2>/dev/null || true
-    ids="$(cat ".devnet-home/$LAUNCH_ID/devnet-clients-id" 2>/dev/null)" || ids=""
-    case "${ids%% *}" in
-      '' | 0* | *[!0-9]*) ;;
-      *) [ "$(group_start "${ids%% *}")" != "$ids" ] || kill -TERM "-${ids%% *}" 2>/dev/null || true ;;
-    esac
+  # Ctrl-C would if they shared this script's process group. The target is
+  # this script's own child, CLIENTS_PID, signalled as a group only while it
+  # leads one with the start this script read when it started it. The clients
+  # write that identity to devnet-clients-id in the launch's folder, then
+  # look for devnet-clients-cancel there before starting anything; this
+  # writes devnet-clients-cancel first, so if this script was interrupted
+  # before reading the start itself, or before their group exists, either
+  # they see it and stop, or they named their group already, and it counts
+  # only if it is CLIENTS_PID's.
+  [ -z "$REGISTERED" ] || (: > ".devnet-home/$LAUNCH_ID/devnet-clients-cancel") 2>/dev/null || true
+  if [ -n "$CLIENTS_PID" ]; then
+    ids="$CLIENTS_PID $CLIENTS_STARTED"
+    if [ -z "$CLIENTS_STARTED" ]; then
+      ids="$(cat ".devnet-home/$LAUNCH_ID/devnet-clients-id" 2>/dev/null)" || ids=""
+    fi
+    if [ "${ids%% *}" = "$CLIENTS_PID" ] && [ "$(group_start "$CLIENTS_PID")" = "$ids" ]; then
+      kill -TERM "-$CLIENTS_PID" 2>/dev/null || true
+    fi
   fi
   # The log is this launch's only once it started; before that it is a
   # previous run's.
@@ -184,7 +191,6 @@ case "$LAUNCH_PGID" in
 esac
 [ -n "$LAUNCH_STARTED" ] || { echo "✗ Cannot read the devnet launch's record."; exit 1; }
 
-
 # The proxy, the readiness probe, the smoke test and the suites run in
 # scripts/devnet-clients.sh, as this script's child leading a process group of
 # its own (setsid on Linux, job control elsewhere, as for the launch), so the
@@ -198,6 +204,8 @@ else
   sh scripts/devnet-clients.sh "$LAUNCH_ID" "$LAUNCH_PGID" "$LAUNCH_STARTED" "$$" &
   set +m
 fi
+CLIENTS_PID=$!
+CLIENTS_STARTED="$(start_of "$CLIENTS_PID")"
 r=0
-wait "$!" || r=$?
+wait "$CLIENTS_PID" || r=$?
 exit "$r"
