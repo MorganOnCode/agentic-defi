@@ -1,6 +1,7 @@
-# How the devnet scripts tell one process from another that later gets its
-# number: its start, read the same way wherever a launch is recorded or
-# checked. Sourced (`. scripts/proc-start.sh`) by devnet-launch.sh,
+# Shared by the devnet scripts: how they tell one process from another that
+# later gets its number (its start, read the same way wherever a launch is
+# recorded or checked), and how they tell a removed file from one they cannot
+# look up. Sourced (`. scripts/proc-start.sh`) by devnet-launch.sh,
 # devnet-stop.sh and devnet-test.sh; devnet-owner.mjs runs start_of from here.
 #
 # A start is ps's start time in one fixed format (whole seconds) and, where
@@ -26,6 +27,16 @@ start_of() {
   else
     LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true
   fi
+}
+
+# Is there no file $1? Yes only when looking it up fails with "No such file
+# or directory" (ENOENT, read from the lookup's own error in the C locale);
+# a lookup that fails for any other reason, such as a folder that cannot be
+# searched, is not absence.
+absent() {
+  _e="$(LC_ALL=C ls -d -- "$1" 2>&1)" && return 1
+  case "$_e" in *"No such file or directory"*) return 0 ;; esac
+  return 1
 }
 
 # "GROUP START" of process $1, the group and the clock ticks (or, without

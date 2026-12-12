@@ -41,9 +41,12 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   INDEXER_URL= exec node integration.test.mjs
 fi
 
+. scripts/proc-start.sh
 LAUNCH_ID=""
 REGISTERED=""
 PROXY_STATE=""
+CLIENTS=""
+PROXY_PORTS=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -64,8 +67,9 @@ stop_devnet() {
   # Once registered, a missing record means another caller (`just clean`, or
   # a new `just dev`) already stopped this launch; waiting for it to register
   # or refuse would only wait for a start that is over.
-  # A record that cannot be looked up is not a removed one.
-  if [ -n "$REGISTERED" ] && [ ! -e "$rec" ] && [ -x .devnet-launches ]; then
+  # Only a lookup that finds no such file is a removed record, not one that
+  # fails for lack of access (scripts/proc-start.sh).
+  if [ -n "$REGISTERED" ] && absent "$rec"; then
     echo "The devnet launch was already stopped and its record removed."
     return 0
   fi
@@ -120,6 +124,8 @@ teardown() {
     [ "$status" -ne 0 ] || status=1
   fi
   [ -z "$PROXY_STATE" ] || rm -f "$PROXY_STATE"
+  [ -z "$CLIENTS" ] || rm -f "$CLIENTS"
+  [ -z "$PROXY_PORTS" ] || rm -f "$PROXY_PORTS"
   exit "$status"
 }
 trap teardown EXIT
@@ -177,22 +183,25 @@ esac
 # Every request of the readiness probe, the smoke test and the suites goes
 # through devnet-owner.mjs --proxy, which forwards a connection only after
 # naming this launch as the server of its upstream connection, so no request
-# reaches another server, even briefly. Its two ports stay held until this
-# script exits, even after it stops forwarding or is killed, so they stay
-# this test's.
+# reaches another server, even briefly. This script holds the write end of
+# the CLIENTS FIFO on descriptor 8, which every process it starts inherits;
+# the proxy, and a keeper of its two ports, run until the last of them has
+# exited, even if the proxy stops forwarding or is killed, so the ports stay
+# this test's while any client may still use them. The proxy itself does not
+# hold it, and reports its ports, API then admin, on its own output, read
+# here through the PROXY_PORTS FIFO once both are reserved.
 PROXY_STATE=".devnet-launches/$LAUNCH_ID.proxy"
-node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$$" &
+CLIENTS=".devnet-launches/$LAUNCH_ID.clients"
+PROXY_PORTS=".devnet-launches/$LAUNCH_ID.ports"
+mkfifo "$CLIENTS" "$PROXY_PORTS" || { echo "✗ Could not create the devnet request proxy's FIFOs."; exit 1; }
+exec 8<> "$CLIENTS"
+node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$CLIENTS" > "$PROXY_PORTS" 8>&- &
 PROXY_PID=$!
-. scripts/proc-start.sh
 PROXY_STARTED="$(start_of "$PROXY_PID")"
 [ -n "$PROXY_STARTED" ] || { echo "✗ The devnet request proxy did not start."; exit 1; }
-waited=0
-until [ -s "$PROXY_STATE" ]; do
-  [ "$waited" -lt 50 ] || { echo "✗ The devnet request proxy did not start."; exit 1; }
-  sleep 0.1
-  waited=$((waited + 1))
-done
-read -r PROXY_API PROXY_ADMIN < "$PROXY_STATE" || { PROXY_API=""; PROXY_ADMIN=""; }
+# Returns at the proxy's line, or at end of file if it exits first.
+read -r PROXY_API PROXY_ADMIN < "$PROXY_PORTS" || { PROXY_API=""; PROXY_ADMIN=""; }
+[ "$PROXY_API" != "$PROXY_ADMIN" ] || { echo "✗ The devnet request proxy reported no valid ports."; exit 1; }
 for port in "$PROXY_API" "$PROXY_ADMIN"; do
   case "$port" in
     '' | 0* | *[!0-9]*) echo "✗ The devnet request proxy reported no valid ports."; exit 1 ;;
@@ -202,10 +211,11 @@ done
 API_URL="http://127.0.0.1:$PROXY_API/api/v1/"
 ADMIN_URL="http://127.0.0.1:$PROXY_ADMIN"
 
-# The proxy still runs, holding the ports above and forwarding, and this
-# launch, and only it, serves the devnet's ports on 127.0.0.1 (exit 0); 3
-# while it does not yet; 1 with the reason otherwise. An unreadable state
-# file or a proxy that has exited fails it.
+# The proxy still runs, listening on the ports above and forwarding to them
+# in that order, and this launch, and only it, serves the devnet's ports on
+# 127.0.0.1 (exit 0); 3 while it does not yet; 1 with the reason otherwise.
+# A proxy that has exited, or a state file that does not read exactly as
+# forwarding to these ports, fails it.
 owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED"; }
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."

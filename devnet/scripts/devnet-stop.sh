@@ -53,7 +53,8 @@ members() {
 # but is not yet reaped still answers, and still holds the group's number.
 alive() { kill -0 "$1" 2>/dev/null; }
 
-# start_of and group_start: a process's start as devnet-launch.sh records it.
+# start_of and group_start: a process's start as devnet-launch.sh records it;
+# absent: a record confirmed removed, not merely one that cannot be read.
 . scripts/proc-start.sh
 
 # Members of the current launch seen while its group was confirmed, one
@@ -178,9 +179,6 @@ elif [ -d "$DIR" ]; then
 else
   set --
 fi
-# Record $1 is not there, and $DIR can still be searched: a lookup that
-# failed for lack of access is not a removed record.
-absent() { [ ! -e "$1" ] && [ -d "$DIR" ] && [ -x "$DIR" ]; }
 # The launch has ended: forget its wrapper home, then its record, so a home
 # that cannot be removed keeps the record and the next clean tries again.
 retire() {
