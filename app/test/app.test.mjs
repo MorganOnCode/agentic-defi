@@ -171,9 +171,9 @@ describe("own agent and approvals", () => {
     });
     assert.equal(created.status, 201);
     const added = await created.json();
-    assert.equal(added.mcp.mcpServers["devex-hackathon"].args.includes("serve-own"), true);
-    assert.equal(added.mcp.mcpServers["devex-hackathon"].env.APP_AGENT_TOKEN, added.token);
-    assert.equal(added.mcp.mcpServers["devex-hackathon"].env.APP_APPROVALS_URL, `${url}/api/approvals`);
+    assert.equal(added.mcp.mcpServers.lg1.args.includes("serve-own"), true);
+    assert.equal(added.mcp.mcpServers.lg1.env.APP_AGENT_TOKEN, added.token);
+    assert.equal(added.mcp.mcpServers.lg1.env.APP_APPROVALS_URL, `${url}/api/approvals`);
     assert.equal(JSON.stringify(added).includes(words.join(" ")), false);
 
     const pending = {

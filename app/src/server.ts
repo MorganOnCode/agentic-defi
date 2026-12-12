@@ -246,7 +246,21 @@ async function overview(ctx: Ctx, res: ServerResponse, account: Account): Promis
     openApprovals: open.length,
     agents: listAgents(ctx.db, account.id).map(publicAgent),
     networkClock: ctx.config.provider ? await networkClock(ctx) : null,
+    ownerLovelace: ctx.config.chainWrites ? await ownerLovelace(ctx, account.address) : null,
   });
+}
+
+// The setup checklist asks whether the owner can pay for the launch. A read
+// that fails leaves the figure unknown (null), never zero.
+async function ownerLovelace(ctx: Ctx, address: string): Promise<string | null> {
+  try {
+    const utxos = await ctx.config.provider!.fetchAddressUTxOs(address);
+    let total = 0n;
+    for (const u of utxos) for (const a of u.output.amount) if (a.unit === "lovelace") total += BigInt(a.quantity);
+    return total.toString();
+  } catch {
+    return null;
+  }
 }
 
 async function addAgent(ctx: Ctx, req: IncomingMessage, res: ServerResponse, account: Account, url: URL): Promise<void> {
@@ -478,7 +492,7 @@ function agentDeployment(ctx: Ctx, req: IncomingMessage, res: ServerResponse): v
 function mcpConfig(url: URL, name: string, token: string) {
   return {
     mcpServers: {
-      [PRODUCT]: {
+      lg1: {
         command: "just",
         args: ["-f", "mcp/Justfile", "serve-own", name],
         env: {

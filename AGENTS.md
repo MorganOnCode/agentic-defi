@@ -31,7 +31,7 @@ agentic-defi/
 ├── off-chain/                  # MeshJS — transaction building & submission
 ├── devnet/                     # Yaci DevKit — local throwaway chain
 ├── frontend/                   # Vite — the operator console and the judges' landing page (just frontend)
-├── app/                        # Vite + Node — the user app (just app). Does not replace frontend/
+├── app/                        # Vite + Node — LG1, the user app (just app). Does not replace frontend/
 ├── mcp/                        # MCP server — the agent's vault as tools (just -f mcp/Justfile serve <name>)
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
@@ -80,7 +80,7 @@ The generated gift card example has been replaced by this project's protocol, th
 
 The smart wallet, Settings, allow-list and fee cap validators are **not** in `blueprint/plutus.json`: they ship precompiled in `@contracts-library/meshjs`, which the off-chain component uses (`off-chain/src/vault.ts`). This project builds two: `agent_rule`, which every vault spend runs, and the optional `drip_forwarder` (`on-chain/validators/drip_forwarder.ak`), the beneficiary of the library's linear vesting locks that feed a vault on a schedule. The vesting script itself also ships precompiled in the library. The library is pre-release and not audited; keep the Aiken and npm package versions pinned and bump them together, and expect breaking changes between v0.x releases.
 
-The operator console lives in `frontend/` and runs with `just frontend`. The user app lives in `app/` and runs with `just app`; it does not replace the console or the landing page. The MCP server in `mcp/` gives an agent its vault as tools; like the console, it imports the off-chain package and holds only the agent's key.
+The operator console lives in `frontend/` and runs with `just frontend`. The user app, LG1 by Lovegate, lives in `app/` and runs with `just app`; it does not replace the console or the landing page. The MCP server in `mcp/` gives an agent its vault as tools; like the console, it imports the off-chain package and holds only the agent's key.
 
 ## Cardano knowledge: use cardano-dev-skills
 
