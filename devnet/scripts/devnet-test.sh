@@ -108,22 +108,22 @@ teardown() {
   # Interrupted while the clients run (see below): stop them too, as a
   # Ctrl-C would if they shared this script's process group. The target is
   # this script's own child, CLIENTS_PID, signalled as a group only while it
-  # leads one with the start this script read when it started it. The clients
-  # write that identity to devnet-clients-id in the launch's folder, then
-  # look for devnet-clients-cancel there before starting anything; this
-  # writes devnet-clients-cancel first, so if this script was interrupted
-  # before reading the start itself, or before their group exists, either
-  # they see it and stop, or they named their group already, and it counts
-  # only if it is CLIENTS_PID's.
+  # leads one: with the start this script read when it started it, or, if
+  # that read failed, while it is still this script's child, which it stays
+  # until this script reaps it. The clients look for devnet-clients-cancel in
+  # the launch's folder once they lead their group, before starting
+  # anything, so clients interrupted before they lead it stop by themselves.
   [ -z "$REGISTERED" ] || (: > ".devnet-home/$LAUNCH_ID/devnet-clients-cancel") 2>/dev/null || true
   if [ -n "$CLIENTS_PID" ]; then
-    ids="$CLIENTS_PID $CLIENTS_STARTED"
-    if [ -z "$CLIENTS_STARTED" ]; then
-      ids="$(cat ".devnet-home/$LAUNCH_ID/devnet-clients-id" 2>/dev/null)" || ids=""
+    if [ -n "$CLIENTS_STARTED" ]; then
+      ids="$(group_start "$CLIENTS_PID")"
+      want="$CLIENTS_PID $CLIENTS_STARTED"
+    else
+      ids="$(ps -o ppid=,pgid= -p "$CLIENTS_PID" 2>/dev/null)" || ids=""
+      ids="$(echo $ids)"
+      want="$$ $CLIENTS_PID"
     fi
-    if [ "${ids%% *}" = "$CLIENTS_PID" ] && [ "$(group_start "$CLIENTS_PID")" = "$ids" ]; then
-      kill -TERM "-$CLIENTS_PID" 2>/dev/null || true
-    fi
+    [ "$ids" != "$want" ] || kill -TERM "-$CLIENTS_PID" 2>/dev/null || true
   fi
   # The log is this launch's only once it started; before that it is a
   # previous run's.
