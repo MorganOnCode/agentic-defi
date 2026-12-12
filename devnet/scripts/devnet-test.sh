@@ -12,6 +12,10 @@
 # failure. The end-to-end CI smoke test uses this so a green run proves the
 # devnet actually came up and the seam ran — never a vacuous skip.
 #
+# DEVNET_READY_TIMEOUT sets how many seconds to wait for the devnet to become
+# ready (default 150). The project's CI workflow (.github/workflows/ci.yml)
+# sets both variables.
+#
 # Invoked via `sh scripts/devnet-test.sh` (no exec bit; see the interface
 # contract). Yaci DevKit supports Linux x64 and macOS arm64 (not Windows).
 set -eu
@@ -33,6 +37,14 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   echo "  npm install -g @bloxbean/yaci-devkit"
   exec node integration.test.mjs
 fi
+
+# The first `yaci-devkit up` on a machine also downloads the node, Ogmios and
+# Yaci Store (about 1 GB unpacked) before anything listens, so a fresh CI
+# runner sets a longer wait.
+READY_TIMEOUT="${DEVNET_READY_TIMEOUT:-150}"
+case "$READY_TIMEOUT" in
+  ''|*[!0-9]*) echo "✗ DEVNET_READY_TIMEOUT must be a whole number of seconds."; exit 1 ;;
+esac
 
 DEVNET_PID=""
 
@@ -128,7 +140,7 @@ else
 fi
 DEVNET_PID=$!
 
-echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
+echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
@@ -136,7 +148,7 @@ const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 150000;
+const deadline = Date.now() + ${READY_TIMEOUT} * 1000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
