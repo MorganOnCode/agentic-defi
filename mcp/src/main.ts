@@ -16,6 +16,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { approvalPosterFromEnv, loadConnectedDeployment } from "./approvals.js";
 import { vaultServer } from "./server.js";
+import { spendWindow } from "./window.js";
 
 // Started from the off-chain directory (see the Justfile), so the deployment
 // record and the co-sign queue are the ones the operator commands use. The
@@ -59,7 +60,7 @@ if (!mnemonic) {
   console.error(`AGENT_MNEMONIC is not set: start the server with just -f mcp/Justfile serve ${name}`);
   process.exit(1);
 }
-const vault = new Vault({ provider, network }, v, contextOf(d));
+const vault = new Vault({ provider, network, ...spendWindow(env.provider.kind) }, v, contextOf(d));
 const fileQueue = queueWriter(d);
 const remote = approvalPosterFromEnv();
 const client = new AgentClient(vault, await walletFromMnemonic(provider, env.networkId, mnemonic), {
