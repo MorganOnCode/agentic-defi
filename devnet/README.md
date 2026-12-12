@@ -60,7 +60,8 @@ and downloaded components stay in `~/.yaci-cli`.
 
 `just test` also needs `lsof`, which macOS includes; on Debian or Ubuntu,
 `sudo apt-get install lsof`. Without it, the test stops before starting a
-devnet and says so.
+devnet and says so. `just dev` uses `perl`, which macOS and most Linux
+distributions include, to let two starts take turns.
 
 Prefer the Docker distribution? It runs the devnet in containers, which
 `just dev` does not start and `just clean` cannot stop. From `devnet/`, publish

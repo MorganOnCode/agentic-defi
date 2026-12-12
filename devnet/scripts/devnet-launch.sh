@@ -31,7 +31,7 @@ mkdir -p .devnet-launches
 rec=".devnet-launches/$id"
 lock=.devnet-launches/start.lock
 locked=""
-release() { [ -z "$locked" ] || rm -f "$lock"; locked=""; }
+release() { [ -z "$locked" ] || exec 9>&-; locked=""; }
 refuse() {
   release
   : > "$rec.refused"
@@ -49,39 +49,30 @@ started="$(start_of $$)"
 # own restart did when every launch shared one PID file; devnet-stop.sh
 # stops it through its record, checking it is that launch first. This launch
 # is not recorded yet, so it is not among them.
-# Starts queue: each holds .devnet-launches/start.lock, naming its process
-# and start, from before that stop until its own record is published, so a
-# second start waits for the first to register, then replaces it in turn.
-# A lock whose holder has exited (Ctrl-C, a crash) is removed by one waiter,
-# which first claims that very lock with mkdir, the claim named by the
-# lock's contents, so two waiters never both remove it, nor a newer one.
+# Starts queue: each holds an exclusive lock on .devnet-launches/start.lock
+# from before that stop until its own record is published, so a second start
+# waits for the first to register, then replaces it in turn. The lock is
+# flock(2)'s, taken by perl on this shell's descriptor 9 (sh has no flock and
+# macOS no flock command): it belongs to the open file, so it stays held
+# after perl exits, until this shell closes 9 or exits, a crash or Ctrl-C
+# included, and the file itself is never removed.
 if [ "${1:-}" = --publish ]; then
-  printf '%s\n%s\n' "$$" "$started" > "$lock.$$.tmp" ||
-    { rm -f "$lock.$$.tmp"; refuse "Could not write $lock.$$.tmp; not starting the devnet."; }
-  said=""
-  until ln "$lock.$$.tmp" "$lock" 2>/dev/null; do
-    holder="" held=""
-    { IFS= read -r holder && IFS= read -r held; } 2>/dev/null < "$lock" || true
-    case "$holder" in
-      '' | *[!0-9]*) ;; # released meanwhile, or still being read: look again
-      *)
-        now="$(start_of "$holder")"
-        if ! kill -0 "$holder" 2>/dev/null || { [ -n "$now" ] && [ "$now" != "$held" ]; }; then
-          sum="$(cksum < "$lock" 2>/dev/null | tr -c '0-9\n' _)" || sum=""
-          if [ -n "$sum" ] && mkdir "$lock.claim.$sum" 2>/dev/null; then
-            [ "$(cksum < "$lock" 2>/dev/null | tr -c '0-9\n' _)" != "$sum" ] || rm -f "$lock"
-            rmdir "$lock.claim.$sum"
-          fi
-          continue
-        fi
-        [ -n "$said" ] || echo "Waiting for another start of this checkout's devnet to finish ..."
-        said=1
-        ;;
-    esac
-    sleep 1
-  done
-  rm -f "$lock.$$.tmp"
+  command -v perl >/dev/null 2>&1 ||
+    refuse "perl is not installed; it lets two starts of this checkout's devnet take turns. Not starting the devnet."
+  # Tried in a subshell first: a failed redirection of exec would end this
+  # shell before it could refuse.
+  (: >> "$lock") 2>/dev/null || refuse "Could not open $lock; not starting the devnet."
+  exec 9>> "$lock"
   locked=1
+  # 0 once held; 2 on an error, which is not waiting.
+  perl -e 'use Fcntl qw(:flock);
+    open(my $fh, ">>&=", 9) or exit 2;
+    exit 0 if flock($fh, LOCK_EX | LOCK_NB);
+    exit 2 unless $!{EWOULDBLOCK};
+    $| = 1;
+    print "Waiting for another start of this devnet to finish ...\n";
+    exit(flock($fh, LOCK_EX) ? 0 : 2);' ||
+    refuse "Could not lock $lock; not starting the devnet."
   sh scripts/devnet-stop.sh || refuse "Could not stop this checkout's running devnet; not starting another."
 fi
 # Each launch keeps its own yaci-devkit PID file. The npm wrapper writes it

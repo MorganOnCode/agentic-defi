@@ -178,6 +178,9 @@ elif [ -d "$DIR" ]; then
 else
   set --
 fi
+# Record $1 is not there, and $DIR can still be searched: a lookup that
+# failed for lack of access is not a removed record.
+absent() { [ ! -e "$1" ] && [ -d "$DIR" ] && [ -x "$DIR" ]; }
 # The launch has ended: forget its wrapper home, then its record, so a home
 # that cannot be removed keeps the record and the next clean tries again.
 retire() {
@@ -194,14 +197,13 @@ for id in "$@"; do
   rec="$DIR/$id"
   # Gone since it was listed: another clean, or the launch's own teardown,
   # removed it.
-  [ -e "$rec" ] || continue
+  if absent "$rec"; then continue; fi
   pgid="" started=""
   { IFS= read -r pgid && IFS= read -r started; } 2>/dev/null < "$rec" || true
   case "$pgid" in *[!0-9]* | '') pgid="" ;; esac
   if [ -z "$pgid" ] || [ -z "$started" ]; then
-    # Removed between the two looks: retired by another caller. $DIR is
-    # readable (checked above), so a record that is not there is gone.
-    [ -e "$rec" ] || continue
+    # Removed between the two looks: retired by another caller.
+    if absent "$rec"; then continue; fi
     echo "✗ Cannot read the devnet record $id; kept it."
     status=1
     continue

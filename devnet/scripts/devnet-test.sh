@@ -64,7 +64,8 @@ stop_devnet() {
   # Once registered, a missing record means another caller (`just clean`, or
   # a new `just dev`) already stopped this launch; waiting for it to register
   # or refuse would only wait for a start that is over.
-  if [ -n "$REGISTERED" ] && [ ! -e "$rec" ]; then
+  # A record that cannot be looked up is not a removed one.
+  if [ -n "$REGISTERED" ] && [ ! -e "$rec" ] && [ -x .devnet-launches ]; then
     echo "The devnet launch was already stopped and its record removed."
     return 0
   fi
@@ -176,8 +177,9 @@ esac
 # Every request of the readiness probe, the smoke test and the suites goes
 # through devnet-owner.mjs --proxy, which forwards a connection only after
 # naming this launch as the server of its upstream connection, so no request
-# reaches another server, even briefly. It holds its two ports until this
-# script exits, even after it stops forwarding, so they stay this test's.
+# reaches another server, even briefly. Its two ports stay held until this
+# script exits, even after it stops forwarding or is killed, so they stay
+# this test's.
 PROXY_STATE=".devnet-launches/$LAUNCH_ID.proxy"
 node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$$" &
 PROXY_PID=$!
