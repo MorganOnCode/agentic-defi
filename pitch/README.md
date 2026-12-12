@@ -1,6 +1,6 @@
 # Pitch
 
-The business pitch for devex-hackathon, which the hackathon rules ask for
+The business pitch for LG1, which the hackathon rules ask for
 alongside the code.
 
 | File | What it is |

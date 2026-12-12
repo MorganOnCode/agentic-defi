@@ -40,8 +40,9 @@ wallet with limits the chain enforces:
   each period, until the key expires or you freeze it;
 - **agents that refill themselves** inside that limit, paying sellers from a
   small hot float;
-- **one switch that stops every agent** of a fleet;
-- an **owner co-sign** for any single spend above a set amount;
+- **one switch that stops every agent** of a fleet from spending its vault
+  (what is already in a float stays the agent's to spend);
+- an **owner co-sign** for any single vault spend above a set amount;
 - the owner can **always close a vault** and take everything back.
 
 Every agent refill pays a small **protocol fee** to the protocol treasury, from
@@ -69,17 +70,20 @@ Pictured: the live vault agent-1 in the treasury console, read from preprod.
 
 Citax Vault, another entry in this hackathon, also puts AI agents on
 ContractsLibrary smart accounts with on-chain spending limits and an
-allow-list, and cites the same AlphaGrowth audit sections. This is what LG1
-adds, compared with what the Citax Vault README describes.
+allow-list, and cites the same AlphaGrowth audit sections. Its treasury side
+offers M-of-N partial signing, milestone escrow and linear vesting payroll.
+This is what LG1 adds for agents, compared with what the
+[Citax Vault README](https://github.com/Niquinhoo/DevExHackathonCitax#readme)
+describes; it is a reading of that README, not of its code.
 
 | | LG1 | Citax Vault |
 |---|---|---|
 | On-chain agent limits | Budget per period, key expiry, recipient allow-list, fee cap | Spending limit, period limit, allow-list, fee cap |
-| **Only in LG1** | **MCP tools**: a model gets its vault as four tools<br>**Self-refilling float**: agents refill themselves and pay sellers over HTTP 402<br>**One-switch fleet freeze**: the owner stops every agent at once<br>**Co-sign queue**: spends above a set amount wait for the owner<br>**Disbursement trail CSV**: every payment out of a vault, naming who signed<br>**Drip feed**: vesting locks that top up a vault on a schedule | Not in its README |
+| **Only in LG1** | **MCP tools**: a model gets its vault as four tools<br>**Self-refilling float**: agents refill themselves and pay sellers over HTTP 402<br>**One-switch fleet freeze**: the owner stops every agent's vault spends at once<br>**Co-sign queue**: an agent refill above a set amount waits for the owner's co-sign<br>**Disbursement trail CSV**: each confirmed agent spend from a vault, with who signed where the provider serves it and a note when the history is incomplete<br>**Drip feed**: vesting locks that pay into an agent's vault on a schedule | Its README describes none of these for its agent cards; its multisig signs treasury batches, and its vesting pays people |
 
 It is built first for DAO and team treasuries whose agents spend the treasury's
 money: the treasury keeps the owner key, sets each agent's budget, and gets a
-disbursement trail of every payment out of each vault (a refill names the
+disbursement trail of each vault's confirmed agent spends (a refill names the
 agent's float; what the agent then buys from the float is its own small hot
 balance, outside the trail). Agent operators running their own agents are
 a second market for the same vault. The alternatives are a hot wallet refilled
@@ -116,7 +120,7 @@ flowchart TB
   float["<b>Agent float</b><br/>hot key"]
   sellers["<b>Sellers</b><br/>HTTP 402 APIs"]
   treasury["<b>Protocol treasury</b>"]
-  owner -- "funds, sets rules, freezes, closes: no fee" --> vault
+  owner -- "funds, sets rules, freezes, closes: no protocol fee" --> vault
   vault -- "refill, checked on chain" --> float
   vault -- "protocol fee" --> treasury
   float -- "pays" --> sellers
@@ -140,7 +144,8 @@ sequenceDiagram
   V->>F: Refill inside the day's budget
   V->>T: Protocol fee, same transaction
   F->>S: 1 ADA
-  S-->>A: Data
+  A->>S: Ask again with the payment's transaction hash
+  S-->>A: Data, once the payment is on chain
   A->>V: vault_refill above the co-sign amount
   Note over A,O: Waits in the co-sign queue
   O->>V: Co-signs

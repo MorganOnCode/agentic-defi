@@ -6,7 +6,7 @@ ADA = $0.13.
 
 ## 1. Cover (0:30)
 
-devex-hackathon gives each AI agent that a treasury runs its own budget account on
+LG1 gives each AI agent that a treasury runs its own budget account on
 the ContractsLibrary smart wallet. The line to remember: give the agent a
 budget, not the treasury.
 
