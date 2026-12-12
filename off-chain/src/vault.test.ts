@@ -1,4 +1,4 @@
-import { serializeData } from "@meshsdk/core";
+import { networkConfig, serializeData } from "@meshsdk/core";
 import { walletDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
@@ -173,6 +173,11 @@ describe("Settings proposal window", () => {
     expect(w.validFrom + w.ttlMs).toBeGreaterThan(nextBlock);
   });
 
+  it("gives Mesh's resolved preprod config the same window as the name", () => {
+    // 28 s from the latest block to the press, then the 180 s window.
+    expect(proposalWindow(networkConfig("preprod"), latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 208_000 });
+  });
+
   it("starts at the latest block when the clock is behind the chain", () => {
     const w = proposalWindow("preprod", latestBlock, latestBlock - 30_000);
     expect(w).toEqual({ validFrom: latestBlock, ttlMs: 180_000 });
@@ -188,5 +193,6 @@ describe("Settings proposal window", () => {
   it("keeps the 60 s window from the latest block on other networks", () => {
     expect(proposalWindow("preview", latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 60_000 });
     expect(proposalWindow("mainnet", latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 60_000 });
+    expect(proposalWindow(networkConfig("preview"), latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 60_000 });
   });
 });

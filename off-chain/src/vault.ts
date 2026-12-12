@@ -111,7 +111,9 @@ export function proposalWindow(
   clock: number,
   ttlMs?: number,
 ): { validFrom: number; ttlMs: number } {
-  if (network !== "preprod") return { validFrom: blockTime, ttlMs: ttlMs ?? PROPOSE_TTL_MS };
+  // The name "preprod" or Mesh's resolved preprod config (magic 1) alike.
+  const config = networkConfig(network);
+  if (config.name !== "preprod" || config.magic !== 1) return { validFrom: blockTime, ttlMs: ttlMs ?? PROPOSE_TTL_MS };
   const start = Math.min(Math.max(blockTime, clock), blockTime + MAX_PROPOSE_CLOCK_LEAD_MS);
   return { validFrom: blockTime, ttlMs: start - blockTime + (ttlMs ?? PREPROD_PROPOSE_TTL_MS) };
 }
