@@ -141,10 +141,11 @@ export HOME="$own_home"
 # has exited. devnet-stop.sh confirms the group through its live leader; a
 # component started after the stopper's last look, left behind once the
 # leader had gone, would sit in a group it can no longer confirm, and it
-# refuses to signal that. INT and TERM are caught, not ignored, so the wrapper
-# still gets them; when it ends, this shell ends what it left: TERM, then KILL
-# for the whole group (this shell included) if anything is left after 10s.
-trap : INT TERM
+# refuses to signal that. HUP (the terminal running `just dev` closing), INT
+# and TERM are caught, not ignored, so the wrapper still gets them; when it
+# ends, this shell ends what it left: TERM, then KILL for the whole group
+# (this shell included) if anything is left after 10s.
+trap : HUP INT TERM
 r=0
 # shellcheck disable=SC2086 # empty, or two words
 yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT} || r=$?
