@@ -190,7 +190,7 @@ pre.box { margin: 0; padding: 12px 14px; background: var(--surface-2); border: 1
   .hero { border-right: 0; border-bottom: 1px solid var(--line); padding: 24px 16px; }
 }
 @media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   nav.side { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   nav.side a { flex: none; }
   .side-foot { display: none; }
@@ -204,5 +204,9 @@ pre.box { margin: 0; padding: 12px 14px; background: var(--surface-2); border: 1
   .setup li > .btn { margin-left: 38px; }
   .top { position: static; }
   .card-head { flex-wrap: wrap; }
-  .tbl { display: block; overflow-x: auto; }
+  .tbl thead { display: none; }
+  .tbl tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .tbl tr:last-child { border-bottom: 0; }
+  .tbl td { display: block; padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .tbl td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-family: "Inter Variable", Inter, system-ui, sans-serif; }
 }

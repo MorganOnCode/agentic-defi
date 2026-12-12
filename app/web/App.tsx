@@ -371,9 +371,9 @@ function AgentTable({ data }: { data: Overview | null }) {
           return (
             <tr key={a.id}>
               <td><b>{a.name}</b><br /><span className="mono mu">{a.keyHash.slice(0, 12)}…</span></td>
-              <td>{v ? `${ada(v.maxSpend)} per ${hours(v.interval)}` : "—"}</td>
-              <td>{v ? ada(v.cosignAbove) : "—"}</td>
-              <td>{v ? new Date(v.expiresAt).toISOString().slice(0, 10) : "—"}</td>
+              <td data-label="Allowance">{v ? `${ada(v.maxSpend)} per ${hours(v.interval)}` : "—"}</td>
+              <td data-label="Ask first above">{v ? ada(v.cosignAbove) : "—"}</td>
+              <td data-label="Curfew">{v ? new Date(v.expiresAt).toISOString().slice(0, 10) : "—"}</td>
               <td>{v ? <span className="pill">Live</span> : <span className="pill wa">No budget yet</span>}</td>
             </tr>
           );
@@ -443,7 +443,7 @@ function AgentsPage({ config }: { config: Config | null }) {
         ) : (
           <table className="tbl">
             <thead><tr><th>Agent</th><th>Key hash</th><th>Added</th><th>Kind</th></tr></thead>
-            <tbody>{agents.map((a) => <tr key={a.id}><td><b>{a.name}</b></td><td className="mono">{a.keyHash.slice(0, 16)}…</td><td>{a.createdAt.slice(0, 10)}</td><td><span className="pill ac">Own agent</span></td></tr>)}</tbody>
+            <tbody>{agents.map((a) => <tr key={a.id}><td><b>{a.name}</b></td><td className="mono" data-label="Key hash">{a.keyHash.slice(0, 16)}…</td><td data-label="Added">{a.createdAt.slice(0, 10)}</td><td><span className="pill ac">Own agent</span></td></tr>)}</tbody>
           </table>
         )}
       </section>
@@ -657,7 +657,7 @@ function ApprovalsPage({ config, walletName, onCount }: { config: Config | null;
           <h2>Decided</h2>
           <table className="tbl">
             <thead><tr><th>Agent</th><th>Amount</th><th>Decision</th><th>Transaction</th></tr></thead>
-            <tbody>{past.map((r) => <tr key={r.id}><td>{r.request.vault}</td><td>{ada(r.request.amount)}</td><td><span className={`pill ${r.status === "declined" ? "wa" : ""}`}>{r.status === "submitted" ? "Approved" : r.status === "declined" ? "Declined" : r.status}</span></td><td className="mono">{r.submittedTx ? `${r.submittedTx.slice(0, 16)}…` : "—"}</td></tr>)}</tbody>
+            <tbody>{past.map((r) => <tr key={r.id}><td>{r.request.vault}</td><td data-label="Amount">{ada(r.request.amount)}</td><td><span className={`pill ${r.status === "declined" ? "wa" : ""}`}>{r.status === "submitted" ? "Approved" : r.status === "declined" ? "Declined" : r.status}</span></td><td className="mono" data-label="Transaction">{r.submittedTx ? `${r.submittedTx.slice(0, 16)}…` : "—"}</td></tr>)}</tbody>
           </table>
         </section>
       )}
@@ -678,7 +678,7 @@ function ActivityPage() {
         ) : (
           <table className="tbl">
             <thead><tr><th>Event</th><th>Transaction</th><th>When (UTC)</th></tr></thead>
-            <tbody>{rows.map((r) => <tr key={r.id}><td>{r.label}</td><td className="mono">{r.txHash ? `${r.txHash.slice(0, 20)}…` : "—"}</td><td className="nowrap">{r.at.slice(0, 16).replace("T", " ")}</td></tr>)}</tbody>
+            <tbody>{rows.map((r) => <tr key={r.id}><td>{r.label}</td><td className="mono" data-label="Transaction">{r.txHash ? `${r.txHash.slice(0, 20)}…` : "—"}</td><td className="nowrap" data-label="When (UTC)">{r.at.slice(0, 16).replace("T", " ")}</td></tr>)}</tbody>
           </table>
         )}
       </section>
