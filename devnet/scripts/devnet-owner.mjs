@@ -217,8 +217,9 @@ const serverPids = async (clientPort, port) => {
 // FIFO, and so does every process it starts that inherits it; read without
 // blocking, the FIFO gives EAGAIN while any writer remains and end of file
 // (0) once all have closed it. A worker started without it (as test runners
-// start theirs) stays in the test's process group, testGroup, so the clients
-// remain while that group has a member other than the process asking. Any
+// start theirs) stays in the clients' process group, testGroup, which holds
+// nothing of the test's caller, so the clients remain while that group has a
+// member other than the process asking. Any
 // failed look counts as remaining, so it never releases the ports early.
 const remain = (fd, testGroup) => {
   try {
@@ -252,9 +253,10 @@ if (keep) {
 } else {
 if (proxy) {
   const clientsFd = openClients(clients);
-  // The proxy is started by the test's shell, so its own group is the test's.
+  // The proxy is started by scripts/devnet-clients.sh, which leads its own
+  // process group, so its own group is the test's clients'.
   const testGroup = run("ps", ["-o", "pgid=", "-p", String(process.pid)]).stdout.trim();
-  if (!number.test(testGroup)) fail("cannot read the test's process group");
+  if (!number.test(testGroup)) fail("cannot read the clients' process group");
   if (!remain(clientsFd, testGroup)) process.exit(0);
   setInterval(() => remain(clientsFd, testGroup) || process.exit(0), 1000);
   const listening = [];
@@ -304,7 +306,7 @@ if (proxy) {
   // client exits, so the ports stay this test's even if the proxy itself is
   // killed while a suite still uses them: a request then waits unanswered
   // instead of reaching another program that took the port. Its own session,
-  // so a signal to the test's process group leaves it to the clients' exit.
+  // so a signal to the clients' process group leaves it to the clients' exit.
   const keeper = spawn(process.execPath, [fileURLToPath(import.meta.url), "--keep", clients, testGroup], {
     stdio: ["ignore", "pipe", "ignore", ...sockets],
     detached: true,

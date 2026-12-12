@@ -2,7 +2,8 @@
 # later gets its number (its start, read the same way wherever a launch is
 # recorded or checked), and how they tell a removed file from one they cannot
 # look up. Sourced (`. scripts/proc-start.sh`) by devnet-launch.sh,
-# devnet-stop.sh and devnet-test.sh; devnet-owner.mjs runs start_of from here.
+# devnet-stop.sh, devnet-test.sh and devnet-clients.sh; devnet-owner.mjs runs
+# start_of from here.
 #
 # A start is ps's start time in one fixed format (whole seconds) and, where
 # Linux's /proc gives it, " +" and the start in clock ticks since boot (a
