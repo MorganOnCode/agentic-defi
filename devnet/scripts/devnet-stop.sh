@@ -184,6 +184,11 @@ fi
 retire() {
   if rm -rf ".devnet-home/$id"; then
     rm -f "$rec"
+    # A test of this launch that was killed leaves its request proxy's FIFO
+    # and status files. A proxy still running keeps its FIFO open, so
+    # removing the names ends no reservation; without the status file, any
+    # later ownership check fails, as it should once the launch has ended.
+    rm -f "$rec.clients" "$rec.proxy" "$rec".proxy.*.tmp
   else
     echo "✗ Could not remove .devnet-home/$id; kept its record so the next 'just clean' tries again."
     status=1

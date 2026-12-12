@@ -19,11 +19,10 @@
 //                                                 exactly "forwarding API ADMIN"
 //   node scripts/devnet-owner.mjs --proxy PGID STARTED FILE CLIENTS
 //                                                 serve both ports on new
-//                                                 127.0.0.1 ports, printed on
-//                                                 stdout as "API ADMIN" once
-//                                                 they are reserved (below) and
-//                                                 FILE reads "forwarding API
-//                                                 ADMIN"; each connection
+//                                                 127.0.0.1 ports; once they
+//                                                 are reserved (below), FILE
+//                                                 reads "forwarding API ADMIN";
+//                                                 each connection
 //                                                 reaches the devnet only once
 //                                                 the server end of its own
 //                                                 upstream connection is that
@@ -32,15 +31,13 @@
 //                                                 group or an ended launch
 //                                                 makes FILE read "failed",
 //                                                 after which every connection
-//                                                 is dropped unsent. CLIENTS is
-//                                                 a FIFO whose write end the
-//                                                 test and every process it
-//                                                 starts hold: the proxy, and a
-//                                                 keeper holding both listening
-//                                                 sockets so no other program
-//                                                 can take the ports even if the
-//                                                 proxy is killed, run until the
-//                                                 last of those has exited
+//                                                 is dropped unsent. The proxy,
+//                                                 and a keeper (--keep) holding
+//                                                 both listening sockets so no
+//                                                 other program can take the
+//                                                 ports even if the proxy is
+//                                                 killed, run while the test's
+//                                                 clients remain (see remain)
 //
 // STARTED and PSTARTED are starts as scripts/proc-start.sh prints them.
 //
@@ -55,7 +52,7 @@
 import net from "node:net";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
-import { constants, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { constants, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const PORTS = [8080, 10000];
@@ -65,8 +62,13 @@ const HOST = "127.0.0.1";
 // part of it.
 const writeStatus = (file, text) => {
   const aside = `${file}.${process.pid}.tmp`;
-  writeFileSync(aside, text);
-  renameSync(aside, file);
+  try {
+    writeFileSync(aside, text);
+    renameSync(aside, file);
+  } catch (err) {
+    rmSync(aside, { force: true });
+    throw err;
+  }
 };
 
 // Set once the proxy listens: a failure then stops forwarding, makes FILE
@@ -148,16 +150,18 @@ if (process.argv[2] === "--free") {
 }
 
 const proxy = process.argv[2] === "--proxy";
+const keep = process.argv[2] === "--keep";
 const [group, started, stateFile, clients] = process.argv.slice(proxy ? 3 : 2);
 const via = !proxy && process.argv[4] === "--via" ? process.argv.slice(5) : null;
 const number = /^[1-9][0-9]*$/;
 if (
-  !number.test(group ?? "") ||
+  !keep &&
+  (!number.test(group ?? "") ||
   !started ||
   (proxy && (!stateFile || !clients)) ||
   (!proxy &&
     process.argv.length > 4 &&
-    !(via?.length === 5 && via.slice(1, 4).every((v) => number.test(v)) && via[1] !== via[2] && via[4]))
+    !(via?.length === 5 && via.slice(1, 4).every((v) => number.test(v)) && via[1] !== via[2] && via[4])))
 ) {
   fail("usage: devnet-owner.mjs PGID STARTED [--via FILE API ADMIN PID PSTARTED], --proxy PGID STARTED FILE CLIENTS, or --free");
 }
@@ -209,40 +213,50 @@ const serverPids = async (clientPort, port) => {
   }
 };
 
-// The proxy and its keeper run while any client holds the write end of the
-// CLIENTS FIFO. Read without blocking, it gives EAGAIN while one does and end
-// of file (0) once all have closed it; any other error keeps them running,
-// so a failed look never releases the ports. KEEPER is the keeper's source;
-// it says "ready" once it holds the FIFO.
-const clientsGone = (fd, buffer) => {
+// Do the test's clients remain? The test holds the write end of the CLIENTS
+// FIFO, and so does every process it starts that inherits it; read without
+// blocking, the FIFO gives EAGAIN while any writer remains and end of file
+// (0) once all have closed it. A worker started without it (as test runners
+// start theirs) stays in the test's process group, testGroup, so the clients
+// remain while that group has a member other than the process asking. Any
+// failed look counts as remaining, so it never releases the ports early.
+const remain = (fd, testGroup) => {
   try {
-    return readSync(fd, buffer) === 0;
+    if (readSync(fd, Buffer.alloc(64)) === 0) {
+      const r = spawnSync("pgrep", ["-g", testGroup], { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
+      if (r.status === 1) return false;
+      if (r.status !== 0) return true;
+      return r.stdout.split("\n").some((pid) => pid && pid !== String(process.pid));
+    }
   } catch {
-    return false;
+    // EAGAIN: a writer remains; anything else is a failed look.
+  }
+  return true;
+};
+const openClients = (path) => {
+  try {
+    return openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (err) {
+    fail(`cannot open ${path}: ${err.code ?? err.message}`);
   }
 };
-const KEEPER = `
-const { constants, openSync, readSync } = require("node:fs");
-const fd = openSync(process.argv[1], constants.O_RDONLY | constants.O_NONBLOCK);
-const buffer = Buffer.alloc(64);
-process.stdout.write("ready\\n");
-setInterval(() => {
-  try {
-    if (readSync(fd, buffer) === 0) process.exit(0);
-  } catch {}
-}, 1000);
-`;
 
+// The keeper: holds the listening sockets it was given (descriptors 3 and 4),
+// accepting nothing, says "ready" once it watches the clients, and exits when
+// none remain.
+if (keep) {
+  const [keptFor, testGroup] = process.argv.slice(3);
+  const fd = openClients(keptFor);
+  process.stdout.write("ready\n");
+  setInterval(() => remain(fd, testGroup) || process.exit(0), 1000);
+} else {
 if (proxy) {
-  let clientsFd;
-  try {
-    clientsFd = openSync(clients, constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch (err) {
-    fail(`cannot open ${clients}: ${err.code ?? err.message}`);
-  }
-  const buffer = Buffer.alloc(64);
-  if (clientsGone(clientsFd, buffer)) process.exit(0);
-  setInterval(() => clientsGone(clientsFd, buffer) && process.exit(0), 1000);
+  const clientsFd = openClients(clients);
+  // The proxy is started by the test's shell, so its own group is the test's.
+  const testGroup = run("ps", ["-o", "pgid=", "-p", String(process.pid)]).stdout.trim();
+  if (!number.test(testGroup)) fail("cannot read the test's process group");
+  if (!remain(clientsFd, testGroup)) process.exit(0);
+  setInterval(() => remain(clientsFd, testGroup) || process.exit(0), 1000);
   const listening = [];
   const sockets = [];
   for (const port of PORTS) {
@@ -291,7 +305,7 @@ if (proxy) {
   // killed while a suite still uses them: a request then waits unanswered
   // instead of reaching another program that took the port. Its own session,
   // so a signal to the test's process group leaves it to the clients' exit.
-  const keeper = spawn(process.execPath, ["-e", KEEPER, clients], {
+  const keeper = spawn(process.execPath, [fileURLToPath(import.meta.url), "--keep", clients, testGroup], {
     stdio: ["ignore", "pipe", "ignore", ...sockets],
     detached: true,
   });
@@ -312,7 +326,6 @@ if (proxy) {
     fail(`cannot write ${stateFile}: ${err.code ?? err.message}`);
   }
   failed = { file: stateFile, marked: false };
-  process.stdout.write(`${listening.join(" ")}\n`);
 } else {
 if (via) {
   const [file, api, admin, pid, pstarted] = via;
@@ -367,5 +380,6 @@ if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 if (waiting) {
   console.log(waiting);
   process.exit(3);
+}
 }
 }

@@ -46,7 +46,6 @@ LAUNCH_ID=""
 REGISTERED=""
 PROXY_STATE=""
 CLIENTS=""
-PROXY_PORTS=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -125,7 +124,6 @@ teardown() {
   fi
   [ -z "$PROXY_STATE" ] || rm -f "$PROXY_STATE"
   [ -z "$CLIENTS" ] || rm -f "$CLIENTS"
-  [ -z "$PROXY_PORTS" ] || rm -f "$PROXY_PORTS"
   exit "$status"
 }
 trap teardown EXIT
@@ -185,23 +183,29 @@ esac
 # naming this launch as the server of its upstream connection, so no request
 # reaches another server, even briefly. This script holds the write end of
 # the CLIENTS FIFO on descriptor 8, which every process it starts inherits;
-# the proxy, and a keeper of its two ports, run until the last of them has
-# exited, even if the proxy stops forwarding or is killed, so the ports stay
-# this test's while any client may still use them. The proxy itself does not
-# hold it, and reports its ports, API then admin, on its own output, read
-# here through the PROXY_PORTS FIFO once both are reserved.
+# the proxy, and a keeper of its two ports, run while any process holding it,
+# or any other process in this script's process group, remains (see remain in
+# devnet-owner.mjs), even if the proxy stops forwarding or is killed, so the
+# ports stay this test's while any client may still use them. The proxy
+# itself does not hold it. Once both ports are reserved, it replaces
+# PROXY_STATE whole with "forwarding API ADMIN", read here once.
 PROXY_STATE=".devnet-launches/$LAUNCH_ID.proxy"
 CLIENTS=".devnet-launches/$LAUNCH_ID.clients"
-PROXY_PORTS=".devnet-launches/$LAUNCH_ID.ports"
-mkfifo "$CLIENTS" "$PROXY_PORTS" || { echo "✗ Could not create the devnet request proxy's FIFOs."; exit 1; }
+mkfifo "$CLIENTS" || { echo "✗ Could not create the devnet request proxy's FIFO."; exit 1; }
 exec 8<> "$CLIENTS"
-node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$CLIENTS" > "$PROXY_PORTS" 8>&- &
+node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$CLIENTS" 8>&- &
 PROXY_PID=$!
 PROXY_STARTED="$(start_of "$PROXY_PID")"
 [ -n "$PROXY_STARTED" ] || { echo "✗ The devnet request proxy did not start."; exit 1; }
-# Returns at the proxy's line, or at end of file if it exits first.
-read -r PROXY_API PROXY_ADMIN < "$PROXY_PORTS" || { PROXY_API=""; PROXY_ADMIN=""; }
-[ "$PROXY_API" != "$PROXY_ADMIN" ] || { echo "✗ The devnet request proxy reported no valid ports."; exit 1; }
+waited=0
+until [ -s "$PROXY_STATE" ]; do
+  [ "$waited" -lt 100 ] || { echo "✗ The devnet request proxy did not start within 10s."; exit 1; }
+  sleep 0.1
+  waited=$((waited + 1))
+done
+read -r PROXY_SAYS PROXY_API PROXY_ADMIN < "$PROXY_STATE" || PROXY_SAYS=""
+[ "$PROXY_SAYS" = forwarding ] && [ "$PROXY_API" != "$PROXY_ADMIN" ] ||
+  { echo "✗ The devnet request proxy reported no valid ports."; exit 1; }
 for port in "$PROXY_API" "$PROXY_ADMIN"; do
   case "$port" in
     '' | 0* | *[!0-9]*) echo "✗ The devnet request proxy reported no valid ports."; exit 1 ;;
