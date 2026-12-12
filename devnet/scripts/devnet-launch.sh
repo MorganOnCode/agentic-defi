@@ -53,7 +53,7 @@ else
   rm -f "$own_home/.yaci-cli/devkit.properties"
 fi
 if [ -z "${YACI_CLI_HOME:-}" ] &&
-  ! grep -q '^[[:space:]]*yaci\.cli\.home[[:space:]]*[=:]' "$real_home/.yaci-cli/devkit.properties" 2>/dev/null; then
+  ! grep -Eq '^[[:space:]]*yaci\.cli\.home([[:space:]=:]|$)' "$real_home/.yaci-cli/devkit.properties" 2>/dev/null; then
   YACI_CLI_HOME="$real_home/.yaci-cli"
   export YACI_CLI_HOME
 fi
@@ -78,6 +78,11 @@ if [ "${1:-}" = --publish ]; then
 fi
 # YACI_NODE_PORT moves the devnet node off its default port (3001) on a
 # machine where something else already listens there.
+# A PID file left by a crash or reboot names a number the wrapper would kill
+# unchecked, and a live launch of this checkout is stopped through its record,
+# so the wrapper always starts without one.
+rm -f "$own_home/.yaci-cli/yaci-cli.pid" ||
+  refuse "Could not remove the old PID file in $own_home; not starting the devnet."
 export HOME="$own_home"
 # shellcheck disable=SC2086 # empty, or two words
 exec yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT}

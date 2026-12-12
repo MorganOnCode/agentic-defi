@@ -241,10 +241,17 @@ const probe = async () => {
 probe();
 " "$LAUNCH_PGID" "$LAUNCH_STARTED" || { echo "✗ Devnet did not become ready."; exit 1; }
 
-# Before each suite, this launch must still be the one serving the ports.
+# Before and after each suite, this launch must still be the one serving the
+# ports; a suite that ran while they changed hands does not count as a pass.
 still_ours() {
   owner_check >/dev/null || {
     echo "✗ This test's devnet no longer serves ports 8080 and 10000; not running $1 against them."
+    exit 1
+  }
+}
+was_ours() {
+  owner_check >/dev/null || {
+    echo "✗ This test's devnet stopped serving ports 8080 and 10000 while $1 ran; its result does not count."
     exit 1
   }
 }
@@ -253,6 +260,7 @@ still_ours() {
 # standalone smoke test.
 still_ours "the smoke test"
 INDEXER_URL="$API_URL" node integration.test.mjs
+was_ours "the smoke test"
 
 # Run any off-chain or fullstack component's suite against this devnet too. Its
 # integration tests pick up INDEXER_URL and self-skip when no devnet is set.
@@ -262,5 +270,6 @@ for component in off-chain protocol mcp; do
     echo "Running $component integration tests against the devnet ..."
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="$ADMIN_URL" \
       just -f "../$component/Justfile" test
+    was_ours "the $component suite"
   fi
 done
