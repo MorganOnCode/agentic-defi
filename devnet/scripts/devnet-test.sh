@@ -148,7 +148,8 @@ const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + ${READY_TIMEOUT} * 1000;
+// Read the digits as data: as JavaScript source, 0600 would be octal (384).
+const deadline = Date.now() + Number('${READY_TIMEOUT}') * 1000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
