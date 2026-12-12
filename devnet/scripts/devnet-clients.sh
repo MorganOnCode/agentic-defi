@@ -16,6 +16,8 @@ set -eu
 LAUNCH_ID=$1
 LAUNCH_PGID=$2
 LAUNCH_STARTED=$3
+# Checked by devnet-test.sh before the launch.
+READY_TIMEOUT="${DEVNET_READY_TIMEOUT:-150}"
 own="$(group_start $$)"
 [ "${own%% *}" = "$$" ] && [ "$PPID" = "$4" ] ||
   { echo "✗ The devnet test's clients did not get a process group of their own."; exit 1; }
@@ -72,13 +74,13 @@ ADMIN_URL="http://127.0.0.1:$PROXY_ADMIN"
 # forwarding to these ports, fails it.
 owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED"; }
 
-echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
+echo "Waiting for the devnet node, indexer and faucet (up to ${READY_TIMEOUT}s) ..."
 # Nothing is sent until scripts/devnet-owner.mjs finds this launch serving
-# both ports; it is asked again before every request round. The URLs and
-# owner_check's arguments are passed as data, not code.
+# both ports; it is asked again before every request round. The URLs, the
+# wait in seconds and owner_check's arguments are passed as data, not code.
 node -e "
 const { spawnSync } = require('node:child_process');
-const [apiUrl, adminBase, ...ownerArgs] = process.argv.slice(1);
+const [apiUrl, adminBase, readySeconds, ...ownerArgs] = process.argv.slice(1);
 let waitingFor = 'no check yet';
 const owned = () => {
   // Bounded by the readiness deadline: a check still running then fails it.
@@ -105,7 +107,7 @@ const faucetUrl = adminBase + '/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 150000;
+const deadline = Date.now() + Number(readySeconds) * 1000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
@@ -156,7 +158,7 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" "$API_URL" "$ADMIN_URL" "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED" ||
+" "$API_URL" "$ADMIN_URL" "$READY_TIMEOUT" "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED" ||
   { echo "✗ Devnet did not become ready."; exit 1; }
 
 # Before and after each suite, this launch must still be the one serving the

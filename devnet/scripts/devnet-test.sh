@@ -36,6 +36,15 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
   INDEXER_URL= exec node integration.test.mjs
 fi
 
+# The first `yaci-devkit up` on a machine also downloads the node, Ogmios and
+# Yaci Store (about 1 GB unpacked) before anything listens, so a fresh CI
+# runner sets a longer wait. scripts/devnet-clients.sh, which waits, reads
+# the same variable.
+READY_TIMEOUT="${DEVNET_READY_TIMEOUT:-150}"
+case "$READY_TIMEOUT" in
+  ''|*[!0-9]*) echo "✗ DEVNET_READY_TIMEOUT must be a whole number of seconds."; exit 1 ;;
+esac
+
 . scripts/proc-start.sh
 LAUNCH_ID=""
 REGISTERED=""
