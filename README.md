@@ -19,7 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://preprod.cardanoscan.io/address/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph"><b>Live vault on preprod</b></a> ·
+  <a href="https://preprod.adastat.net/addresses/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph"><b>Live vault on preprod</b></a>
+  (<a href="https://preprod.cardanoscan.io/address/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph">Cardanoscan</a>) ·
   <a href="docs/demo-walkthrough.md">Demo walkthrough</a> ·
   <a href="pitch/pitch.pdf">Pitch (PDF)</a> ·
   <a href="pitch/one-pager.pdf">One-pager</a> ·
