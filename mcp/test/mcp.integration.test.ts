@@ -21,7 +21,7 @@ import {
   planVault,
   Vault,
 } from "agentic-defi-off-chain";
-import { createProvider, newMnemonic, resolveNetwork, walletFromMnemonic } from "agentic-defi-off-chain/node";
+import { createProvider, fundOnDevnet, newMnemonic, resolveNetwork, walletFromMnemonic } from "agentic-defi-off-chain/node";
 import { config as loadDotenv } from "dotenv";
 import { describe, expect, it } from "vitest";
 
@@ -61,14 +61,11 @@ describe.runIf(indexerUrl !== "" && hasBundledBlueprint())("agent vault MCP serv
         () => provider.fetchUTxOs(hash).then((u) => u.length > 0, () => false),
         (ok) => ok,
       ).then(() => undefined);
-    // One top-up at a time: the faucet spends from one wallet.
+    // One at a time: see fundOnDevnet.
     const funded = async (ada: string[]) => {
       const wallet = await walletFromMnemonic(provider, 0, newMnemonic());
       const address = await wallet.getChangeAddress();
-      for (const [i, amount] of ada.entries()) {
-        await provider.addressTopup(address, amount);
-        await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length > i);
-      }
+      await fundOnDevnet(provider, address, ada);
       return { wallet, address, keyHash: deserializeAddress(address).pubKeyHash };
     };
     const send = async (built: { sign: () => Promise<unknown>; submit: () => Promise<unknown>; txHash: string }) => {

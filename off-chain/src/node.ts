@@ -8,6 +8,8 @@ import {
   KoiosProvider,
   MeshWallet,
   type NetworkInput,
+  output,
+  TxBuilder,
   YaciProvider,
 } from "@meshsdk/core";
 
@@ -149,6 +151,10 @@ function endpointId(config: ProviderConfig): string {
  */
 export async function resolveNetwork(env: NodeEnv, provider: ChainProvider): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
+  return devnetNetworkOf(provider);
+}
+
+async function devnetNetworkOf(provider: ChainProvider): Promise<NetworkInput> {
   let slotLengthMs = 1000;
   let epochLength = 432000;
   let magic: number | undefined;
@@ -422,6 +428,58 @@ export async function waitForRefill(
 ): Promise<void> {
   await waitForTx(provider, txHash, vault.deployment.float);
   await waitForTx(provider, txHash, vault.address);
+}
+
+// Yaci DevKit funds accounts 0-19 of its published default phrase with 10,000
+// ADA each at genesis and prints their addresses when a devnet starts. It is a
+// test phrase for throwaway devnets and holds nothing on any public network.
+const DEVNET_GENESIS_WORDS = [...Array<string>(23).fill("test"), "sauce"];
+const DEVNET_GENESIS_ACCOUNTS = 20;
+
+/**
+ * On a local Yaci devnet, pay `address` one output per amount in `ada` (whole
+ * ADA) from the devnet's genesis accounts, in one transaction, and wait until
+ * the address holds them. Returns the transaction's hash.
+ *
+ * Tests fund wallets this way instead of through the faucet (topupOnDevnet):
+ * on Yaci DevKit 0.12.0 the faucet now and then answers "Topup failed" within
+ * a fraction of a second and submits nothing, so a test that relies on it
+ * fails at random. This path either lands or throws the node's reason.
+ *
+ * The first genesis account that holds enough pays, so two processes funding
+ * at the same moment would spend the same outputs: fund from one at a time.
+ */
+export async function fundOnDevnet(provider: YaciProvider, address: string, ada: string[]): Promise<string> {
+  if (ada.length === 0) throw new Error("fundOnDevnet needs at least one amount");
+  const network = await devnetNetworkOf(provider);
+  const parts = ada.map((amount) =>
+    output({ address, value: [{ unit: "lovelace", quantity: (BigInt(amount) * 1_000_000n).toString() }] }),
+  );
+  for (let accountIndex = 0; accountIndex < DEVNET_GENESIS_ACCOUNTS; accountIndex++) {
+    const payer = new MeshWallet({
+      networkId: 0,
+      fetcher: provider,
+      submitter: provider,
+      key: { type: "mnemonic", words: DEVNET_GENESIS_WORDS },
+      accountIndex,
+    });
+    await payer.init();
+    let built;
+    try {
+      built = await new TxBuilder({ network, provider }).build(parts, { payer });
+    } catch (err) {
+      // This account is spent down (a long-lived devnet): the next one pays.
+      if ((err as { code?: string }).code === "INSUFFICIENT_FUNDS") continue;
+      throw err;
+    }
+    await built.sign();
+    await built.submit();
+    await waitForTx(provider, built.txHash, address);
+    return built.txHash;
+  }
+  throw new Error(
+    `None of the devnet's ${DEVNET_GENESIS_ACCOUNTS} genesis accounts holds ${ada.join(" + ")} ADA: start a fresh devnet`,
+  );
 }
 
 /** On a local Yaci devnet, fund an address from its faucet (amount in ADA). */

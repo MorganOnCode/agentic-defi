@@ -141,7 +141,7 @@ function lovelaceAt(utxos: { output: { amount: { unit: string; quantity: string 
       const attackInput: ChainInput = { ...input, evaluator: attackEvaluator };
       const attackBuilder = () => new TxBuilder({ network, provider, evaluator: attackEvaluator });
 
-      // One at a time: see fundedAccount.
+      // One at a time: see fundOnDevnet.
       const protocolKey = await fundedAccount(provider, ["10", "100"]);
       const treasury = await fundedAccount(provider, ["5"]);
       const owner = await fundedAccount(provider, ["10", "2000", "2000", "100", "100"]);

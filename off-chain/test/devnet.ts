@@ -3,6 +3,7 @@
 
 import {
   type BuiltTx,
+  deserializeAddress,
   type IEvaluator,
   MeshWallet,
   ScriptEvaluationError,
@@ -12,7 +13,7 @@ import {
 } from "@meshsdk/core";
 import { deserializeTx } from "@meshsdk/core-cst";
 
-import { resolveNetwork } from "../src/node.js";
+import { fundOnDevnet, resolveNetwork } from "../src/node.js";
 
 export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -33,7 +34,10 @@ export async function poll<T>(
 
 export type Account = { wallet: MeshWallet; address: string; keyHash: string };
 
-/** A fresh wallet funded from the devnet faucet (amounts in ADA). */
+/**
+ * A fresh wallet holding one UTxO per amount in `ada` (whole ADA), paid from
+ * the devnet's genesis accounts rather than its faucet (see fundOnDevnet).
+ */
 export async function fundedAccount(provider: YaciProvider, ada: string[]): Promise<Account> {
   const brewed = MeshWallet.brew();
   const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
@@ -45,16 +49,7 @@ export async function fundedAccount(provider: YaciProvider, ada: string[]): Prom
   });
   await wallet.init();
   const address = await wallet.getChangeAddress();
-  // The devnet faucet spends from one wallet: a top-up sent before the last
-  // one confirms reuses its inputs and fails, so wait for each to land.
-  for (const [i, amount] of ada.entries()) {
-    await provider.addressTopup(address, amount);
-    await poll(
-      () => provider.fetchAddressUTxOs(address),
-      (u) => u.length > i,
-    );
-  }
-  const { deserializeAddress } = await import("@meshsdk/core");
+  await fundOnDevnet(provider, address, ada);
   return { wallet, address, keyHash: deserializeAddress(address).pubKeyHash };
 }
 
@@ -65,14 +60,9 @@ export async function devnetNetwork(provider: YaciProvider, indexerUrl: string, 
   );
 }
 
-/** Top up an existing address from the faucet and wait until it holds one more UTxO. */
+/** Pay `ada` to an existing address from the devnet's genesis accounts and wait for it. */
 export async function topup(provider: YaciProvider, address: string, ada: string): Promise<void> {
-  const before = (await provider.fetchAddressUTxOs(address)).length;
-  await provider.addressTopup(address, ada);
-  await poll(
-    () => provider.fetchAddressUTxOs(address),
-    (u) => u.length > before,
-  );
+  await fundOnDevnet(provider, address, [ada]);
 }
 
 /** The node's own words for a refused submission: Mesh's error carries them as its cause. */
