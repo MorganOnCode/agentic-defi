@@ -10,8 +10,9 @@
 # job control or setsid. It records itself as .devnet-launches/ID, a name no
 # other launch uses, holding its process group and its start
 # (scripts/proc-start.sh), then
-# becomes the yaci-devkit wrapper, so the wrapper, yaci-cli and every
-# component share the group and scripts/devnet-stop.sh stops this launch,
+# runs the yaci-devkit wrapper and stays the group's leader until the rest of
+# it has exited, so the wrapper, yaci-cli and every component share the
+# group and scripts/devnet-stop.sh stops this launch,
 # checking it before every signal (see there for the one case that check
 # cannot cover). The record is written by the leader itself, so it never exists
 # without its launch. If it does not start, it leaves ID.refused instead; a
@@ -136,5 +137,32 @@ fi
 # YACI_NODE_PORT moves the devnet node off its default port (3001) on a
 # machine where something else already listens there.
 export HOME="$own_home"
+# This shell stays the group's leader until every other process in the group
+# has exited. devnet-stop.sh confirms the group through its live leader; a
+# component started after the stopper's last look, left behind once the
+# leader had gone, would sit in a group it can no longer confirm, and it
+# refuses to signal that. INT and TERM are caught, not ignored, so the wrapper
+# still gets them; when it ends, this shell ends what it left: TERM, then KILL
+# for the whole group (this shell included) if anything is left after 10s.
+trap : INT TERM
+r=0
 # shellcheck disable=SC2086 # empty, or two words
-exec yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT}
+yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT} || r=$?
+kill -TERM 0 2>/dev/null || true
+# Another member: not this shell, and not a child of it (the subshell a
+# command substitution may leave for pgrep).
+others() {
+  for p in $(pgrep -g $$); do
+    [ "$p" != $$ ] || continue
+    pp="$(ps -o ppid= -p "$p" | tr -d ' ')"
+    [ -z "$pp" ] || [ "$pp" = $$ ] || return 0
+  done
+  return 1
+}
+waited=0
+while others; do
+  [ "$waited" -lt 10 ] || kill -KILL 0
+  sleep 1
+  waited=$((waited + 1))
+done
+exit "$r"

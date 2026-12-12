@@ -134,9 +134,10 @@ signal_group() {
 
 # Wait up to $3 seconds for group $1 (leader started at $2) to empty.
 # 0 empty, 3 still running at the deadline, or what identity or members
-# returned (1 changed, 2 cannot tell). yaci-cli goes first: the wrapper, the
-# leader, removes its PID file once it sees yaci-cli close, which it cannot
-# do if signalled itself. Once the leader has exited, the rest is signalled.
+# returned (1 changed, 2 cannot tell). yaci-cli goes first: the wrapper
+# removes its PID file once it sees yaci-cli close, which it cannot do if
+# signalled itself, and the launch's leader then ends what is left. Should the
+# leader exit first, the rest is signalled here.
 wait_empty() {
   waited=0
   while :; do

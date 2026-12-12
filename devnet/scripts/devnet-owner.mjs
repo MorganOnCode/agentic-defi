@@ -181,7 +181,7 @@ if (proxy) {
 const HELPER = fileURLToPath(new URL("proc-start.sh", import.meta.url));
 const startOf = (pid) => run("sh", ["-c", '. "$1" && start_of "$2"', "sh", HELPER, pid]).stdout.trim();
 
-// The launch is current while its leader, the yaci-devkit wrapper, lives with
+// The launch is current while its leader, the launch's shell, lives with
 // the recorded start. While it lives, no other group can take its number.
 const leaderStarted = () => startOf(group);
 const groupOf = (pid) => run("ps", ["-o", "pgid=", "-p", pid]).stdout.trim();
