@@ -58,8 +58,13 @@ fi
 # YACI_CLI_HOME names another place.
 real_home=$HOME
 own_home="$(pwd)/.devnet-home/$id"
-# Removes the home first: a record whose home is still there stays, so the
-# next clean retries.
+# Before the record is published, only the home is this launch's to undo.
+unmake() {
+  rm -rf "$own_home"
+  refuse "$1"
+}
+# After it: removes the home first, so a record whose home is still there
+# stays and the next clean retries.
 gone() {
   rm -rf "$own_home" && rm -f "$rec"
   refuse "$1"
@@ -68,14 +73,14 @@ gone() {
 # adopts, or later removes, a home it did not make.
 { mkdir -p .devnet-home && mkdir "$own_home"; } ||
   refuse "Could not create $own_home, or it already exists; not starting the devnet."
-mkdir "$own_home/.yaci-cli" || gone "Could not create $own_home/.yaci-cli; not starting the devnet."
+mkdir "$own_home/.yaci-cli" || unmake "Could not create $own_home/.yaci-cli; not starting the devnet."
 if [ -e "$real_home/.yaci-cli/devkit.properties" ]; then
   ln -s "$real_home/.yaci-cli/devkit.properties" "$own_home/.yaci-cli/devkit.properties" ||
-    gone "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."
+    unmake "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."
 fi
 # One fixed time format, which devnet-stop.sh reads back the same way.
 started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
-[ -n "$started" ] || gone "Could not read this launch's start time; not starting the devnet."
+[ -n "$started" ] || unmake "Could not read this launch's start time; not starting the devnet."
 printf '%s\n%s\n' "$$" "$started" > "$rec.$$.tmp"
 # ln, unlike mv, fails when the name is taken: one record per id.
 if ! ln "$rec.$$.tmp" "$rec" 2>/dev/null; then

@@ -69,6 +69,16 @@ stop_devnet() {
     return 0
   fi
   : > "$rec.cancel"
+  # A registered launch is stopped through its record, never waited for
+  # again: the stopper treats a record another caller removed meanwhile as
+  # stopped. The .cancel file stays when the stop fails, for a launch still
+  # before its own check.
+  if [ -n "$REGISTERED" ]; then
+    r=0
+    sh scripts/devnet-stop.sh "$LAUNCH_ID" || r=$?
+    [ "$r" -ne 0 ] || rm -f "$rec.cancel" "$rec.refused"
+    return "$r"
+  fi
   waited=0
   while [ ! -e "$rec" ] && [ ! -e "$rec.refused" ] && [ "$waited" -lt 10 ]; do
     sleep 1
@@ -179,7 +189,13 @@ until [ -s "$PROXY_STATE" ]; do
   sleep 0.1
   waited=$((waited + 1))
 done
-read -r PROXY_API PROXY_ADMIN < "$PROXY_STATE"
+read -r PROXY_API PROXY_ADMIN < "$PROXY_STATE" || { PROXY_API=""; PROXY_ADMIN=""; }
+for port in "$PROXY_API" "$PROXY_ADMIN"; do
+  case "$port" in
+    '' | 0* | *[!0-9]*) echo "✗ The devnet request proxy reported no valid ports."; exit 1 ;;
+  esac
+  [ "${#port}" -le 5 ] && [ "$port" -le 65535 ] || { echo "✗ The devnet request proxy reported no valid ports."; exit 1; }
+done
 API_URL="http://127.0.0.1:$PROXY_API/api/v1/"
 ADMIN_URL="http://127.0.0.1:$PROXY_ADMIN"
 proxy_ok() { ! grep -q failed "$PROXY_STATE"; }
@@ -190,7 +206,7 @@ echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 # group and start time are passed as data, not code.
 node -e "
 const { spawnSync } = require('node:child_process');
-const [group, started] = process.argv.slice(1);
+const [group, started, apiUrl, adminBase] = process.argv.slice(1);
 let waitingFor = 'no check yet';
 const owned = () => {
   // Bounded by the readiness deadline: a check still running then fails it.
@@ -211,9 +227,9 @@ const owned = () => {
   }
   process.exit(1); // devnet-owner.mjs printed why
 };
-const url = '${API_URL}blocks/latest';
-const adminUrl = '${ADMIN_URL}/local-cluster/api/admin/devnet/tip';
-const faucetUrl = '${ADMIN_URL}/local-cluster/api/addresses/topup';
+const url = apiUrl + 'blocks/latest';
+const adminUrl = adminBase + '/local-cluster/api/admin/devnet/tip';
+const faucetUrl = adminBase + '/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
@@ -269,7 +285,7 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" "$LAUNCH_PGID" "$LAUNCH_STARTED" || { echo "✗ Devnet did not become ready."; exit 1; }
+" "$LAUNCH_PGID" "$LAUNCH_STARTED" "$API_URL" "$ADMIN_URL" || { echo "✗ Devnet did not become ready."; exit 1; }
 
 # Before and after each suite, this launch must still be the one serving the
 # ports; a suite that ran while they changed hands does not count as a pass.
