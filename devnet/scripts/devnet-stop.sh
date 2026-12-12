@@ -75,30 +75,41 @@ $p|${gs#* }"
   known="$known$staged"
 }
 
+# Is group $1 empty now? Fails when it cannot be listed.
+ended() {
+  left="$(members "$1")" || return 1
+  [ -z "$left" ]
+}
+
 # Is group $1, whose leader started at $2, still the recorded launch?
 # 0 yes, 1 its number now leads another process, 2 cannot tell, 4 empty.
+# A launch shutting down loses processes between any two reads, so a check
+# its anchor did not survive looks again, and a group that has emptied
+# meanwhile counts as stopped (4), never as "cannot tell".
 identity() {
-  for _ in 1 2; do
+  for _ in 1 2 3; do
     if ! alive "$1"; then
       left="$(members "$1")" || return 2
       [ -n "$left" ] || return 4
       for p in $left; do
         gs="$(group_start "$p")"
         if [ "${gs%% *}" = "$1" ] && printf '%s\n' "$known" | grep -q -x -F "$p|${gs#* }"; then
-          remember "$1" "$p" "${gs#* }" || return 2
-          return 0
+          if remember "$1" "$p" "${gs#* }"; then return 0; fi
+          continue 2 # that member exited during the snapshot: look again
         fi
       done
+      ended "$1" && return 4
       return 2
     fi
     s="$(start_of "$1")"
     if [ -n "$s" ]; then
       [ "$s" = "$2" ] || return 1
-      remember "$1" "$1" "$2" || return 2
-      return 0
+      if remember "$1" "$1" "$2"; then return 0; fi
+      # The leader exited during the snapshot: look again.
     fi
-    # The leader exited between the two reads: look again.
+    # Or it exited between the two reads: look again.
   done
+  ended "$1" && return 4
   return 2
 }
 
@@ -186,6 +197,10 @@ for id in "$@"; do
     continue
   fi
   if ! alive "$pgid"; then
+    if ended "$pgid"; then
+      rm -f "$rec" # its last processes exited meanwhile
+      continue
+    fi
     echo "✗ Process group $pgid has no leader left, so it cannot be confirmed as the devnet this checkout started; left it running and kept its record. See it with: pgrep -l -g $pgid"
     status=1
     continue
@@ -193,6 +208,8 @@ for id in "$@"; do
   r=0
   identity "$pgid" "$started" || r=$?
   case "$r" in 0) r=0; stop_group "$pgid" "$started" || r=$? ;; esac
+  # Whatever the last check said, a group that is empty now has stopped.
+  case "$r" in 1 | 2 | 3) if ended "$pgid"; then r=4; fi ;; esac
   case "$r" in
     0 | 4) rm -f "$rec" ;;
     1)
