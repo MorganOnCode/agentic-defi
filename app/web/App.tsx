@@ -139,6 +139,8 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
   const [agentId, setAgentId] = useState("");
   const [live, setLive] = useState("");
   const [fail, setFail] = useState("");
+  const [funding, setFunding] = useState(false);
+  const [fundHash, setFundHash] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
   const nav = useNavigate();
   useEffect(() => { api<Overview>("/api/overview").then((o) => { setData(o); setAgentId(o.agents[0]?.id ?? ""); }).catch((e: Error) => setFail(e.message)); }, []);
@@ -206,11 +208,12 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
         <div className="ag">
           <WalletPick value={walletName} onChange={setWalletName} />
           <span className="sp" />
-          {config?.chainWrites && <button className="btn" onClick={async () => { setFail(""); try { await api("/api/devnet/fund", { method: "POST" }); } catch (e) { setFail(e instanceof Error ? e.message : "The devnet did not fund this address"); } }}>Add devnet test ADA</button>}
+          {config?.chainWrites && <button className="btn" disabled={funding} onClick={async () => { setFail(""); setFunding(true); try { const funded = await api<{ txHash: string }>("/api/devnet/fund", { method: "POST" }); setFundHash(funded.txHash); setData(await api<Overview>("/api/overview")); } catch (e) { setFail(e instanceof Error ? e.message : "The devnet did not fund this address"); } finally { setFunding(false); } }}>{funding ? "Adding test ADA" : "Add devnet test ADA"}</button>}
           <button className="btn" disabled={!config?.chainWrites || Boolean(data?.fleet)} onClick={launch}>{data?.fleet ? "Fleet launched" : "Launch fleet"}</button>
           <button className="btn" disabled={!config?.chainWrites || !vaultFor(data, agentId)} onClick={refresh}>Refresh loss limit</button>
           <button className="btn p" onClick={() => nav("/agents")}>Add an agent</button>
         </div>
+        {fundHash && <p className="notice">Funded this address. Transaction <span className="mono">{fundHash}</span></p>}
       </div>
       <Steps steps={steps} />
       {fail && <p className="err">{fail}</p>}

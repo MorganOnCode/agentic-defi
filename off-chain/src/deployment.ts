@@ -27,11 +27,21 @@ export function fleetOf(d: DeploymentRecord): SettingsDeployment {
 
 const BIGINT_FIELDS = new Set(["maxSpend", "maxTokenFloor", "cosignAbove", "maxTxFee", "floor"]);
 
+/** JSON.stringify replacer: bigint fields travel as decimal strings. */
+export function bigintReplacer(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? value.toString() : value;
+}
+
+/** JSON.parse reviver for the bigint fields a deployment record stores as strings. */
+export function bigintReviver(key: string, value: unknown): unknown {
+  return BIGINT_FIELDS.has(key) && typeof value === "string" ? BigInt(value) : value;
+}
+
 /** JSON with bigints written as strings. */
 export function serializeDeployment(d: DeploymentRecord): string {
-  return `${JSON.stringify(d, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`;
+  return `${JSON.stringify(d, bigintReplacer, 2)}\n`;
 }
 
 export function parseDeployment(json: string): DeploymentRecord {
-  return JSON.parse(json, (k, v) => (BIGINT_FIELDS.has(k) && typeof v === "string" ? BigInt(v) : v));
+  return JSON.parse(json, bigintReviver);
 }

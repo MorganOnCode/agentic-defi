@@ -3,8 +3,8 @@ import {
   ADA_BUDGET,
   cosignAndSubmit,
   Fleet,
-  parseDeployment,
-  serializeDeployment,
+  bigintReplacer,
+  bigintReviver,
   Vault,
   chainTime,
   contextOf,
@@ -77,25 +77,12 @@ async function seen(provider: YaciProvider, txHash: string): Promise<void> {
   throw new Error(`Transaction ${txHash} was sent but is not on the devnet yet`);
 }
 
-const SHELL: DeploymentRecord = {
-  network: "devnet",
-  protocol: {
-    seedUtxo: { txHash: "00".repeat(32), outputIndex: 0 },
-    authKeyHash: "00".repeat(28),
-    applyDelay: 0,
-    treasury: "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
-  },
-  vaults: [],
-  txs: [],
-};
-
 function wire(value: unknown): string {
-  const text = serializeDeployment({ ...SHELL, payload: value } as DeploymentRecord);
-  return JSON.stringify((JSON.parse(text) as { payload: unknown }).payload);
+  return JSON.stringify(value, bigintReplacer);
 }
 
 function readVault(raw: unknown): VaultDeployment {
-  return parseDeployment(JSON.stringify({ ...SHELL, vaults: [raw] })).vaults[0]!;
+  return JSON.parse(JSON.stringify(raw), bigintReviver) as VaultDeployment;
 }
 
 async function post(path: string, body: unknown): Promise<void> {
