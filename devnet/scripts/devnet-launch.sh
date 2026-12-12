@@ -8,7 +8,8 @@
 # Run from devnet/ (no exec bit; see the interface contract) as the leader of
 # a process group of its own: devnet/Justfile and devnet-test.sh start it with
 # job control or setsid. It records itself as .devnet-launches/ID, a name no
-# other launch uses, holding its process group and its start time, then
+# other launch uses, holding its process group and its start
+# (scripts/proc-start.sh), then
 # becomes the yaci-devkit wrapper, so the wrapper, yaci-cli and every
 # component share the group and scripts/devnet-stop.sh stops this launch,
 # checking it before every signal (see there for the one case that check
@@ -28,7 +29,11 @@ case "$id" in
 esac
 mkdir -p .devnet-launches
 rec=".devnet-launches/$id"
+lock=.devnet-launches/start.lock
+locked=""
+release() { [ -z "$locked" ] || rm -f "$lock"; locked=""; }
 refuse() {
+  release
   : > "$rec.refused"
   echo "✗ $1"
   exit 1
@@ -36,12 +41,47 @@ refuse() {
 
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] ||
   refuse "Not in a process group of its own, so 'just clean' could not stop this devnet; not starting it."
+. scripts/proc-start.sh
+started="$(start_of $$)"
+[ -n "$started" ] || refuse "Could not read this launch's start time; not starting the devnet."
 
 # A new `just dev` replaces this checkout's running devnet, as the wrapper's
 # own restart did when every launch shared one PID file; devnet-stop.sh
 # stops it through its record, checking it is that launch first. This launch
 # is not recorded yet, so it is not among them.
+# Starts queue: each holds .devnet-launches/start.lock, naming its process
+# and start, from before that stop until its own record is published, so a
+# second start waits for the first to register, then replaces it in turn.
+# A lock whose holder has exited (Ctrl-C, a crash) is removed by one waiter,
+# which first claims that very lock with mkdir, the claim named by the
+# lock's contents, so two waiters never both remove it, nor a newer one.
 if [ "${1:-}" = --publish ]; then
+  printf '%s\n%s\n' "$$" "$started" > "$lock.$$.tmp" ||
+    { rm -f "$lock.$$.tmp"; refuse "Could not write $lock.$$.tmp; not starting the devnet."; }
+  said=""
+  until ln "$lock.$$.tmp" "$lock" 2>/dev/null; do
+    holder="" held=""
+    { IFS= read -r holder && IFS= read -r held; } 2>/dev/null < "$lock" || true
+    case "$holder" in
+      '' | *[!0-9]*) ;; # released meanwhile, or still being read: look again
+      *)
+        now="$(start_of "$holder")"
+        if ! kill -0 "$holder" 2>/dev/null || { [ -n "$now" ] && [ "$now" != "$held" ]; }; then
+          sum="$(cksum < "$lock" 2>/dev/null | tr -c '0-9\n' _)" || sum=""
+          if [ -n "$sum" ] && mkdir "$lock.claim.$sum" 2>/dev/null; then
+            [ "$(cksum < "$lock" 2>/dev/null | tr -c '0-9\n' _)" != "$sum" ] || rm -f "$lock"
+            rmdir "$lock.claim.$sum"
+          fi
+          continue
+        fi
+        [ -n "$said" ] || echo "Waiting for another start of this checkout's devnet to finish ..."
+        said=1
+        ;;
+    esac
+    sleep 1
+  done
+  rm -f "$lock.$$.tmp"
+  locked=1
   sh scripts/devnet-stop.sh || refuse "Could not stop this checkout's running devnet; not starting another."
 fi
 # Each launch keeps its own yaci-devkit PID file. The npm wrapper writes it
@@ -78,18 +118,18 @@ if [ -e "$real_home/.yaci-cli/devkit.properties" ]; then
   ln -s "$real_home/.yaci-cli/devkit.properties" "$own_home/.yaci-cli/devkit.properties" ||
     unmake "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."
 fi
-# One fixed time format, which devnet-stop.sh reads back the same way.
-started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
-[ -n "$started" ] || unmake "Could not read this launch's start time; not starting the devnet."
-printf '%s\n%s\n' "$$" "$started" > "$rec.$$.tmp"
+printf '%s\n%s\n' "$$" "$started" > "$rec.$$.tmp" ||
+  { rm -f "$rec.$$.tmp"; unmake "Could not write $rec.$$.tmp; not starting the devnet."; }
 # ln, unlike mv, fails when the name is taken: one record per id.
 if ! ln "$rec.$$.tmp" "$rec" 2>/dev/null; then
   rm -f "$rec.$$.tmp"
   rm -rf "$own_home"
+  release
   echo "✗ Launch id $id is already in use; not starting the devnet."
   exit 1
 fi
 rm -f "$rec.$$.tmp"
+release
 if [ -e "$rec.cancel" ]; then
   gone "Cancelled before it started."
 fi

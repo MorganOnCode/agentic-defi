@@ -4,12 +4,17 @@
 //   node scripts/devnet-owner.mjs --free          exit 0 when nothing accepts
 //                                                 a TCP connection on either
 //                                                 port (127.0.0.1 or ::1)
-//   node scripts/devnet-owner.mjs PGID STARTED    exit 0 when the launch whose
+//   node scripts/devnet-owner.mjs PGID STARTED [--via FILE API ADMIN PID PSTARTED]
+//                                                 exit 0 when the launch whose
 //                                                 leader PGID started at STARTED
 //                                                 serves both; 3 when not yet,
 //                                                 with the reason on stdout;
 //                                                 1 otherwise, with the reason
-//                                                 on stderr
+//                                                 on stderr. With --via, also
+//                                                 1 unless the proxy below,
+//                                                 process PID started at
+//                                                 PSTARTED, still runs and its
+//                                                 FILE still reads "API ADMIN"
 //   node scripts/devnet-owner.mjs --proxy PGID STARTED FILE PARENT
 //                                                 serve both ports on new
 //                                                 127.0.0.1 ports, written to
@@ -21,12 +26,19 @@
 //                                                 (else it is dropped unsent);
 //                                                 a server of another group or
 //                                                 an ended launch appends
-//                                                 "failed" to FILE and stops
-//                                                 the proxy, as does the exit
-//                                                 of PARENT, the process that
-//                                                 started it (checked from the
-//                                                 start, so a parent that is
-//                                                 already gone is noticed)
+//                                                 "failed" to FILE, after which
+//                                                 every connection is dropped
+//                                                 unsent while the proxy keeps
+//                                                 both ports, so no other
+//                                                 program can take them while
+//                                                 the test uses them; it stops
+//                                                 when PARENT, the process that
+//                                                 started it, exits (checked
+//                                                 from the start, so a parent
+//                                                 that is already gone is
+//                                                 noticed)
+//
+// STARTED and PSTARTED are starts as scripts/proc-start.sh prints them.
 //
 // Run from devnet/ (no exec bit; see the interface contract). It sends no
 // HTTP. A listener is attributed through a connection to the exact address
@@ -39,12 +51,23 @@
 import net from "node:net";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const PORTS = [8080, 10000];
 const HOST = "127.0.0.1";
 
+// Set once the proxy listens: a failure then marks FILE and is thrown, so
+// the connection it came from is dropped and the ports stay held.
+let failed = null;
 const fail = (message) => {
+  if (failed) {
+    if (!failed.marked) {
+      console.error(message);
+      appendFileSync(failed.file, "failed\n");
+      failed.marked = true;
+    }
+    throw new Error(message);
+  }
   console.error(message);
   process.exit(1);
 };
@@ -106,15 +129,26 @@ if (process.argv[2] === "--free") {
 
 const proxy = process.argv[2] === "--proxy";
 const [group, started, stateFile, parent] = process.argv.slice(proxy ? 3 : 2);
-if (!/^[1-9][0-9]*$/.test(group ?? "") || !started || (proxy && (!stateFile || !/^[1-9][0-9]*$/.test(parent ?? "")))) {
-  fail("usage: devnet-owner.mjs PGID STARTED, --proxy PGID STARTED FILE PARENT, or --free");
+const via = !proxy && process.argv[4] === "--via" ? process.argv.slice(5) : null;
+const number = /^[1-9][0-9]*$/;
+if (
+  !number.test(group ?? "") ||
+  !started ||
+  (proxy && (!stateFile || !number.test(parent ?? ""))) ||
+  (!proxy && process.argv.length > 4 && !(via?.length === 5 && number.test(via[3]) && via[4]))
+) {
+  fail("usage: devnet-owner.mjs PGID STARTED [--via FILE API ADMIN PID PSTARTED], --proxy PGID STARTED FILE PARENT, or --free");
 }
 if (proxy) process.on("exit", (code) => code === 0 || appendFileSync(stateFile, "failed\n"));
 
+// Start of process pid, read by scripts/proc-start.sh, the one place that
+// says how; "" when there is no such process.
+const startOf = (pid) =>
+  run("sh", ["-c", '. scripts/proc-start.sh && start_of "$1"', "sh", pid]).stdout.trim();
+
 // The launch is current while its leader, the yaci-devkit wrapper, lives with
-// the recorded start time (the same fixed format devnet-launch.sh records).
-// While it lives, no other group can take its number.
-const leaderStarted = () => run("ps", ["-o", "lstart=", "-p", group], { LC_ALL: "C", TZ: "UTC" }).stdout.trim();
+// the recorded start. While it lives, no other group can take its number.
+const leaderStarted = () => startOf(group);
 const groupOf = (pid) => run("ps", ["-o", "pgid=", "-p", pid]).stdout.trim();
 
 // Processes holding the server end of the connection from HOST:clientPort to
@@ -151,8 +185,9 @@ if (proxy) {
   const listening = [];
   for (const port of PORTS) {
     const server = net.createServer((client) => {
-      client.pause();
       client.on("error", () => {});
+      if (failed?.marked) return client.destroy();
+      client.pause();
       const upstream = net.connect({ host: HOST, port });
       const drop = () => {
         upstream.destroy();
@@ -160,15 +195,20 @@ if (proxy) {
       };
       upstream.on("error", drop);
       upstream.once("connect", async () => {
-        const clientPort = upstream.localPort;
-        const pids = await serverPids(clientPort, port);
-        if (pids.length === 0) return drop();
-        for (const pid of pids) {
-          if (groupOf(pid) !== group) fail(`process ${pid}, not this devnet launch, serves ${HOST} port ${port}`);
+        try {
+          const clientPort = upstream.localPort;
+          const pids = await serverPids(clientPort, port);
+          if (pids.length === 0) return drop();
+          for (const pid of pids) {
+            if (groupOf(pid) !== group) fail(`process ${pid}, not this devnet launch, serves ${HOST} port ${port}`);
+          }
+          // Checked after the group: while the leader lives its group number,
+          // and so every process just matched, is this launch's.
+          if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
+          if (failed?.marked) return drop();
+        } catch {
+          return drop();
         }
-        // Checked after the group: while the leader lives its group number,
-        // and so every process just matched, is this launch's.
-        if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
         upstream.on("close", () => client.destroy());
         client.on("close", () => upstream.destroy());
         upstream.pipe(client);
@@ -180,7 +220,20 @@ if (proxy) {
     listening.push(server.address().port);
   }
   writeFileSync(stateFile, `${listening.join(" ")}\n`);
+  failed = { file: stateFile, marked: false };
 } else {
+if (via) {
+  const [file, api, admin, pid, pstarted] = via;
+  let state;
+  try {
+    state = readFileSync(file, "utf8").split("\n");
+  } catch (err) {
+    fail(`cannot read the request proxy's state: ${err.code ?? err.message}`);
+  }
+  if (state[0] !== `${api} ${admin}` || state.includes("failed")) fail("the request proxy has stopped forwarding");
+  const stat = run("ps", ["-o", "stat=", "-p", pid]).stdout.trim();
+  if (!stat || stat.startsWith("Z") || startOf(pid) !== pstarted.trim()) fail("the request proxy has stopped");
+}
 if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 let waiting = "";
 for (const port of PORTS) {

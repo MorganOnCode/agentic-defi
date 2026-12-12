@@ -173,16 +173,17 @@ case "$LAUNCH_PGID" in
 esac
 [ -n "$LAUNCH_STARTED" ] || { echo "✗ Cannot read the devnet launch's record."; exit 1; }
 
-# This launch, and only it, serves the devnet's ports on 127.0.0.1 (exit 0);
-# 3 while it does not yet; 1 with the reason otherwise.
-owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED"; }
-
 # Every request of the readiness probe, the smoke test and the suites goes
 # through devnet-owner.mjs --proxy, which forwards a connection only after
 # naming this launch as the server of its upstream connection, so no request
-# reaches another server, even briefly. It stops when this script exits.
+# reaches another server, even briefly. It holds its two ports until this
+# script exits, even after it stops forwarding, so they stay this test's.
 PROXY_STATE=".devnet-launches/$LAUNCH_ID.proxy"
 node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$$" &
+PROXY_PID=$!
+. scripts/proc-start.sh
+PROXY_STARTED="$(start_of "$PROXY_PID")"
+[ -n "$PROXY_STARTED" ] || { echo "✗ The devnet request proxy did not start."; exit 1; }
 waited=0
 until [ -s "$PROXY_STATE" ]; do
   [ "$waited" -lt 50 ] || { echo "✗ The devnet request proxy did not start."; exit 1; }
@@ -198,19 +199,24 @@ for port in "$PROXY_API" "$PROXY_ADMIN"; do
 done
 API_URL="http://127.0.0.1:$PROXY_API/api/v1/"
 ADMIN_URL="http://127.0.0.1:$PROXY_ADMIN"
-proxy_ok() { ! grep -q failed "$PROXY_STATE"; }
+
+# The proxy still runs, holding the ports above and forwarding, and this
+# launch, and only it, serves the devnet's ports on 127.0.0.1 (exit 0); 3
+# while it does not yet; 1 with the reason otherwise. An unreadable state
+# file or a proxy that has exited fails it.
+owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED"; }
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 # Nothing is sent until scripts/devnet-owner.mjs finds this launch serving
-# both ports; it is asked again before every request round. The launch's
-# group and start time are passed as data, not code.
+# both ports; it is asked again before every request round. The URLs and
+# owner_check's arguments are passed as data, not code.
 node -e "
 const { spawnSync } = require('node:child_process');
-const [group, started, apiUrl, adminBase] = process.argv.slice(1);
+const [apiUrl, adminBase, ...ownerArgs] = process.argv.slice(1);
 let waitingFor = 'no check yet';
 const owned = () => {
   // Bounded by the readiness deadline: a check still running then fails it.
-  const r = spawnSync('node', ['scripts/devnet-owner.mjs', group, started], {
+  const r = spawnSync('node', ['scripts/devnet-owner.mjs', ...ownerArgs], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
     timeout: Math.max(1000, deadline - Date.now()),
@@ -285,18 +291,19 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" "$LAUNCH_PGID" "$LAUNCH_STARTED" "$API_URL" "$ADMIN_URL" || { echo "✗ Devnet did not become ready."; exit 1; }
+" "$API_URL" "$ADMIN_URL" "$LAUNCH_PGID" "$LAUNCH_STARTED" --via "$PROXY_STATE" "$PROXY_API" "$PROXY_ADMIN" "$PROXY_PID" "$PROXY_STARTED" ||
+  { echo "✗ Devnet did not become ready."; exit 1; }
 
 # Before and after each suite, this launch must still be the one serving the
 # ports; a suite that ran while they changed hands does not count as a pass.
 still_ours() {
-  { proxy_ok && owner_check >/dev/null; } || {
+  owner_check >/dev/null || {
     echo "✗ This test's devnet no longer serves ports 8080 and 10000; not running $1 against them."
     exit 1
   }
 }
 was_ours() {
-  { proxy_ok && owner_check >/dev/null; } || {
+  owner_check >/dev/null || {
     echo "✗ This test's devnet stopped serving ports 8080 and 10000 while $1 ran (no request reached another server); its result does not count."
     exit 1
   }

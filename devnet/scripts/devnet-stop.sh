@@ -7,7 +7,7 @@
 # Run from devnet/ (no exec bit; see the interface contract). A launch
 # (devnet-launch.sh) leads a process group of its own and records it as
 # .devnet-launches/ID, a name no other launch uses, holding the group and its
-# leader's start time; the yaci-devkit wrapper, yaci-cli and every component
+# leader's start (scripts/proc-start.sh); the yaci-devkit wrapper, yaci-cli and every component
 # stay in that group. This reads no process environments. Before every signal
 # it checks that the group is still the recorded launch: its leader alive with
 # the recorded start time or, once that leader has exited during this
@@ -53,13 +53,8 @@ members() {
 # but is not yet reaped still answers, and still holds the group's number.
 alive() { kill -0 "$1" 2>/dev/null; }
 
-# Start time in one fixed format, as devnet-launch.sh records it; empty when
-# there is no such process.
-start_of() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null || true; }
-
-# "GROUP START" of process $1 from one read, so both belong to the same
-# process; empty when there is no such process.
-group_start() { LC_ALL=C TZ=UTC ps -o pgid=,lstart= -p "$1" 2>/dev/null | sed 's/^ *//' || true; }
+# start_of and group_start: a process's start as devnet-launch.sh records it.
+. scripts/proc-start.sh
 
 # Members of the current launch seen while its group was confirmed, one
 # "PID|start time" per line.
@@ -204,6 +199,9 @@ for id in "$@"; do
   { IFS= read -r pgid && IFS= read -r started; } 2>/dev/null < "$rec" || true
   case "$pgid" in *[!0-9]* | '') pgid="" ;; esac
   if [ -z "$pgid" ] || [ -z "$started" ]; then
+    # Removed between the two looks: retired by another caller. $DIR is
+    # readable (checked above), so a record that is not there is gone.
+    [ -e "$rec" ] || continue
     echo "✗ Cannot read the devnet record $id; kept it."
     status=1
     continue
