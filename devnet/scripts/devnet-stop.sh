@@ -17,8 +17,9 @@
 # to another process or cannot be checked. A record is removed only when its
 # group is empty or its number provably belongs to another process; otherwise
 # it keeps the record and fails, so `just clean` stops before clearing ../.env
-# and can run again. The shared ~/.yaci-cli/yaci-cli.pid belongs to the npm
-# wrapper, which removes it when its yaci-cli closes; this never touches it.
+# and can run again. The wrapper's PID file (devnet/.devnet-home/.yaci-cli/
+# yaci-cli.pid, one per checkout) is the wrapper's to remove when its yaci-cli
+# closes; this never touches it.
 set -eu
 
 DIR=.devnet-launches

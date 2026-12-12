@@ -38,6 +38,8 @@ devnet/logs/
 devnet/yaci-cli.history
 # Devnet launches recorded for `just clean`
 devnet/.devnet-launches/
+# The yaci-devkit wrapper's own home for this checkout (its PID file)
+devnet/.devnet-home/
 # Spend trails the CLI exports (just trail)
 off-chain/trails/
 deployments/.lock

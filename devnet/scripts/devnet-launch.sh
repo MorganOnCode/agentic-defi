@@ -35,6 +35,28 @@ refuse() {
 
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] ||
   refuse "Not in a process group of its own, so 'just clean' could not stop this devnet; not starting it."
+
+# Each checkout keeps its own yaci-devkit PID file. The npm wrapper writes it
+# as $HOME/.yaci-cli/yaci-cli.pid, kills whatever process it names when it
+# starts, and deletes it when its yaci-cli closes, so one shared file lets one
+# checkout's start or stop act on another's devnet. The wrapper therefore runs
+# with HOME set to devnet/.devnet-home. The user's ~/.yaci-cli/devkit.properties
+# still applies through a link, and yaci-cli keeps its downloads and data in
+# the real ~/.yaci-cli unless that file or YACI_CLI_HOME names another place.
+real_home=$HOME
+own_home="$(pwd)/.devnet-home"
+mkdir -p "$own_home/.yaci-cli" || refuse "Could not create $own_home; not starting the devnet."
+if [ -e "$real_home/.yaci-cli/devkit.properties" ]; then
+  ln -sf "$real_home/.yaci-cli/devkit.properties" "$own_home/.yaci-cli/devkit.properties" ||
+    refuse "Could not link ~/.yaci-cli/devkit.properties into $own_home; not starting the devnet."
+else
+  rm -f "$own_home/.yaci-cli/devkit.properties"
+fi
+if [ -z "${YACI_CLI_HOME:-}" ] &&
+  ! grep -q '^[[:space:]]*yaci\.cli\.home[[:space:]]*[=:]' "$real_home/.yaci-cli/devkit.properties" 2>/dev/null; then
+  YACI_CLI_HOME="$real_home/.yaci-cli"
+  export YACI_CLI_HOME
+fi
 # One fixed time format, which devnet-stop.sh reads back the same way.
 started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
 [ -n "$started" ] || refuse "Could not read this launch's start time; not starting the devnet."
@@ -56,5 +78,6 @@ if [ "${1:-}" = --publish ]; then
 fi
 # YACI_NODE_PORT moves the devnet node off its default port (3001) on a
 # machine where something else already listens there.
+export HOME="$own_home"
 # shellcheck disable=SC2086 # empty, or two words
 exec yaci-devkit up --enable-yaci-store ${YACI_NODE_PORT:+--port $YACI_NODE_PORT}

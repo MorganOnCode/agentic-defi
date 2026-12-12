@@ -53,6 +53,11 @@ local endpoint.
 npm install -g @bloxbean/yaci-devkit
 ```
 
+Each checkout's devnet keeps its own process ID file, in
+`devnet/.devnet-home/.yaci-cli/`, so starting or stopping one checkout's devnet
+never acts on another's. Your `~/.yaci-cli/devkit.properties` still applies,
+and downloaded components stay in `~/.yaci-cli`.
+
 `just test` also needs `lsof`, which macOS includes; on Debian or Ubuntu,
 `sudo apt-get install lsof`. Without it, the test stops before starting a
 devnet and says so.
