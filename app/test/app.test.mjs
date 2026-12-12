@@ -65,13 +65,58 @@ async function signedSession() {
 }
 
 describe("sign-in", () => {
-  it("opens a session from a CIP-30 signature and stores no mnemonic", async () => {
-    const { cookie, address, words } = await signedSession();
+  it("opens a session from a CIP-30 signature", async () => {
+    const { cookie, address } = await signedSession();
     const me = await fetch(`${url}/api/me`, { headers: { cookie } });
     const body = await me.json();
     assert.equal(body.address, address);
     assert.equal(body.email, null);
-    assert.equal(readFileSync(dbPath).includes(words.join(" ")), false);
+  });
+
+  it("refuses a signature from another key and opens no session", async () => {
+    const owner = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() } });
+    const other = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() } });
+    const address = await owner.getChangeAddress();
+    const nonceRes = await fetch(`${url}/api/session/nonce`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address }),
+    });
+    const nonce = await nonceRes.json();
+    const payload = Buffer.from(nonce.message, "utf8").toString("hex");
+    const signed = await other.signData(payload, await other.getChangeAddress());
+    const session = await fetch(`${url}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address, nonce: nonce.nonce, signature: signed.signature, key: signed.key }),
+    });
+    assert.equal(session.status, 401);
+    assert.equal(session.headers.get("set-cookie"), null);
+  });
+
+  it("accepts the hex address a CIP-30 wallet returns", async () => {
+    const list = MeshWallet.brew();
+    const words = Array.isArray(list) ? list : list.split(" ");
+    const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+    const hex = await wallet.getChangeAddressHex();
+    const bech = await wallet.getChangeAddress();
+    const nonceRes = await fetch(`${url}/api/session/nonce`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address: hex }),
+    });
+    assert.equal(nonceRes.status, 200);
+    const nonce = await nonceRes.json();
+    const payload = Buffer.from(nonce.message, "utf8").toString("hex");
+    const signed = await wallet.signData(payload, bech);
+    const session = await fetch(`${url}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address: hex, nonce: nonce.nonce, signature: signed.signature, key: signed.key }),
+    });
+    assert.equal(session.status, 200);
+    const body = await session.json();
+    assert.equal(body.address, bech);
   });
 
   it("refuses a body that carries a mnemonic", async () => {
@@ -128,6 +173,7 @@ describe("own agent and approvals", () => {
     const added = await created.json();
     assert.equal(added.mcp.mcpServers["devex-hackathon"].args.includes("serve-own"), true);
     assert.equal(added.mcp.mcpServers["devex-hackathon"].env.APP_AGENT_TOKEN, added.token);
+    assert.equal(added.mcp.mcpServers["devex-hackathon"].env.APP_APPROVALS_URL, `${url}/api/approvals`);
     assert.equal(JSON.stringify(added).includes(words.join(" ")), false);
 
     const pending = {

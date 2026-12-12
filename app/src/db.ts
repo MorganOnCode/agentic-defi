@@ -43,7 +43,6 @@ export type ActivityRow = {
 };
 
 export type ChainRecord = {
-  protocol: unknown | null;
   fleet: unknown | null;
   vaults: unknown[];
   txs: { label: string; txHash: string; at: string }[];
@@ -166,7 +165,7 @@ export function deleteSession(db: DatabaseSync, token: string): void {
 
 export function readChain(db: DatabaseSync, accountId: string): ChainRecord {
   const row = db.prepare("SELECT body FROM chain_records WHERE account_id = ?").get(accountId) as { body: string } | undefined;
-  if (!row) return { protocol: null, fleet: null, vaults: [], txs: [] };
+  if (!row) return { fleet: null, vaults: [], txs: [] };
   return JSON.parse(row.body) as ChainRecord;
 }
 
@@ -207,6 +206,23 @@ export function agentById(db: DatabaseSync, id: string): AgentRow | null {
   const row = db.prepare(
     "SELECT id, account_id, name, key_hash, float_address, token_hash, created_at FROM agents WHERE id = ?",
   ).get(id) as
+    | {
+        id: string;
+        account_id: string;
+        name: string;
+        key_hash: string;
+        float_address: string;
+        token_hash: string;
+        created_at: string;
+      }
+    | undefined;
+  return row ? agentFrom(row) : null;
+}
+
+export function agentByTokenHash(db: DatabaseSync, tokenHash: string): AgentRow | null {
+  const row = db.prepare(
+    "SELECT id, account_id, name, key_hash, float_address, token_hash, created_at FROM agents WHERE token_hash = ?",
+  ).get(tokenHash) as
     | {
         id: string;
         account_id: string;

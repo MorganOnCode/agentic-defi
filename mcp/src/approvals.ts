@@ -13,6 +13,17 @@ export async function postApproval(url: string, token: string, pending: PendingC
   if (!res.ok) throw new Error(`The app did not take the co-sign request (${res.status})`);
 }
 
+/** The vault record the app stored for this agent's token, still as JSON. */
+export async function loadConnectedDeployment(approvalsUrl: string, token: string, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  const origin = new URL(approvalsUrl).origin;
+  const res = await fetchImpl(`${origin}/api/agent/deployment`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`The app did not return the vault (${res.status})`);
+  const body = (await res.json()) as { record: unknown };
+  return body.record;
+}
+
 export function approvalPosterFromEnv(env: NodeJS.ProcessEnv = process.env): ((p: PendingCosign) => Promise<void>) | undefined {
   const url = env.APP_APPROVALS_URL?.trim();
   const token = env.APP_AGENT_TOKEN?.trim();

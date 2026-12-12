@@ -1,7 +1,10 @@
 import { BrowserWallet, YaciProvider, customNetwork, type UTxO } from "@meshsdk/core";
 import {
   ADA_BUDGET,
+  cosignAndSubmit,
   Fleet,
+  parseDeployment,
+  serializeDeployment,
   Vault,
   chainTime,
   contextOf,
@@ -11,11 +14,12 @@ import {
   lossLimit,
   planVault,
   type DeploymentRecord,
+  type PendingCosign,
   type SettingsDeployment,
   type VaultDeployment,
 } from "agentic-defi-off-chain";
 
-import { api, revive, wire, type Agent } from "./api";
+import { api, type Agent } from "./api";
 
 // The owner's key stays in the CIP-30 wallet. UTxOs and submission use the
 // local devnet indexer, because a wallet pointed at preprod would read the
@@ -71,6 +75,27 @@ async function seen(provider: YaciProvider, txHash: string): Promise<void> {
     await new Promise((r) => setTimeout(r, 1000));
   }
   throw new Error(`Transaction ${txHash} was sent but is not on the devnet yet`);
+}
+
+const SHELL: DeploymentRecord = {
+  network: "devnet",
+  protocol: {
+    seedUtxo: { txHash: "00".repeat(32), outputIndex: 0 },
+    authKeyHash: "00".repeat(28),
+    applyDelay: 0,
+    treasury: "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+  },
+  vaults: [],
+  txs: [],
+};
+
+function wire(value: unknown): string {
+  const text = serializeDeployment({ ...SHELL, payload: value } as DeploymentRecord);
+  return JSON.stringify((JSON.parse(text) as { payload: unknown }).payload);
+}
+
+function readVault(raw: unknown): VaultDeployment {
+  return parseDeployment(JSON.stringify({ ...SHELL, vaults: [raw] })).vaults[0]!;
 }
 
 async function post(path: string, body: unknown): Promise<void> {
@@ -158,13 +183,14 @@ export async function fundVault(
 }
 
 export async function readLoss(owner: Owner, protocol: SettingsDeployment & { treasury: string }, fleet: SettingsDeployment, deployment: VaultDeployment): Promise<bigint> {
-  const vault = new Vault({ provider: owner.provider, network: owner.network }, revive(deployment), contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
+  const current = readVault(deployment);
+  const vault = new Vault({ provider: owner.provider, network: owner.network }, current, contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
   const state = await vault.read();
   const now = await chainTime(owner.provider);
-  const utxos = await owner.provider.fetchAddressUTxOs(deployment.float);
+  const utxos = await owner.provider.fetchAddressUTxOs(current.float);
   const float = utxos.flatMap((u: UTxO) => u.output.amount).filter((a) => a.unit === "lovelace").reduce((s, a) => s + BigInt(a.quantity), 0n);
   if (!state) return float;
-  return lossLimit(revive(deployment), state.state, now, float);
+  return lossLimit(current, state.state, now, float);
 }
 
 export async function freezeFleet(owner: Owner, fleet: SettingsDeployment, onStep: (step: Step) => void): Promise<void> {
@@ -189,7 +215,7 @@ export async function changeLimits(
   current: VaultDeployment,
   next: { maxSpendAda: number; cosignAda: number; expiryDays: number },
 ): Promise<void> {
-  const deployment = revive(current);
+  const deployment = readVault(current);
   const vault = new Vault({ provider: owner.provider, network: owner.network }, deployment, contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
   const now = await chainTime(owner.provider);
   const ada = (n: number) => BigInt(Math.round(n * 1_000_000));
@@ -210,16 +236,26 @@ export async function closeVault(
   fleet: SettingsDeployment,
   current: VaultDeployment,
 ): Promise<void> {
-  const deployment = revive(current);
+  const deployment = readVault(current);
   const vault = new Vault({ provider: owner.provider, network: owner.network }, deployment, contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
   const built = await vault.close(owner.wallet as never);
   const txHash = await send(owner, built);
   await post("/api/chain/closed", { txHash, name: deployment.name });
 }
 
-export async function cosign(owner: Owner, partialTx: string, id: string): Promise<void> {
-  const signed = await owner.wallet.signTx(partialTx, true);
-  const txHash = await owner.wallet.submitTx(signed);
+export async function cosign(
+  owner: Owner,
+  request: PendingCosign,
+  protocol: SettingsDeployment & { treasury: string },
+  fleet: SettingsDeployment,
+  deployment: VaultDeployment,
+): Promise<void> {
+  const vault = new Vault(
+    { provider: owner.provider, network: owner.network },
+    readVault(deployment),
+    contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }),
+  );
+  const txHash = await cosignAndSubmit(owner.wallet, vault, request, request.id);
   await seen(owner.provider, txHash);
-  await post(`/api/approvals/${id}/submitted`, { txHash });
+  await post(`/api/approvals/${request.id}/submitted`, { txHash });
 }

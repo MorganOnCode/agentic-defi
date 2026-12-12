@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { AgentClient, contextOf, Vault } from "agentic-defi-off-chain";
+import { AgentClient, contextOf, parseDeployment, type DeploymentRecord, Vault } from "agentic-defi-off-chain";
 import {
   createProvider,
   deploymentName,
@@ -14,7 +14,7 @@ import {
 } from "agentic-defi-off-chain/node";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { approvalPosterFromEnv } from "./approvals.js";
+import { approvalPosterFromEnv, loadConnectedDeployment } from "./approvals.js";
 import { vaultServer } from "./server.js";
 
 // Started from the off-chain directory (see the Justfile), so the deployment
@@ -32,10 +32,25 @@ if (!name) {
 const env = loadEnv(["../.env", "../.env.local", providerEnvFile()]);
 const provider = createProvider(env.provider);
 const network = await resolveNetwork(env, provider);
-const d = loadDeployment(deploymentName(env));
+const approvalsUrl = process.env.APP_APPROVALS_URL?.trim();
+const agentToken = process.env.APP_AGENT_TOKEN?.trim();
+let d: DeploymentRecord | null;
+let missing: string;
+if (approvalsUrl && agentToken) {
+  try {
+    d = parseDeployment(JSON.stringify(await loadConnectedDeployment(approvalsUrl, agentToken)));
+    missing = `The app has no funded vault named ${name}`;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+} else {
+  d = loadDeployment(deploymentName(env));
+  missing = `No vault named ${name} in the ${deploymentName(env)} deployment record`;
+}
 const v = d?.vaults.find((x) => x.name === name);
 if (!d || !v) {
-  console.error(`No vault named ${name} in the ${deploymentName(env)} deployment record`);
+  console.error(missing);
   process.exit(1);
 }
 const mnemonic = (process.env.AGENT_MNEMONIC ?? "").trim();

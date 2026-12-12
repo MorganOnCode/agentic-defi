@@ -350,6 +350,11 @@ an MCP client's server command at:
 just -f mcp/Justfile serve agent-1
 ```
 
+An agent connected from the user app uses `just -f mcp/Justfile serve-own <name>`
+instead. That command reads the vault from the app with the agent's token, not
+from `deployments/`. The app prints the command and the token when the agent
+is registered.
+
 It shares the operator commands' deployment record and co-sign queue, so
 `just cosign <id>` in `off-chain/` approves a refill it queued. The server
 process gets only this agent's key; it never reads the owner's or the

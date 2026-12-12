@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, extname } from "node:path";
@@ -15,6 +15,7 @@ import {
   accountById,
   accountIdForSession,
   agentById,
+  agentByTokenHash,
   approvalById,
   deleteSession,
   insertAccount,
@@ -38,7 +39,7 @@ import {
   type Account,
   type ChainRecord,
 } from "./db.js";
-import { paymentKeyHash, verifySignData } from "./verify.js";
+import { paymentAddress, paymentKeyHash, verifySignData } from "./verify.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const clientDir = join(here, "client");
@@ -72,7 +73,7 @@ export function start(opts: { port: number; dbPath: string; config?: AppConfig; 
 }
 
 async function handle(ctx: Ctx, req: IncomingMessage, res: ServerResponse, serveClient: boolean): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
   const path = url.pathname;
   if (path.startsWith("/api/")) {
     await api(ctx, req, res, path, url);
@@ -107,6 +108,7 @@ async function api(ctx: Ctx, req: IncomingMessage, res: ServerResponse, path: st
   if (req.method === "GET" && path === "/api/session") return send(res, 200, { account: currentAccount(ctx, req) });
   if (req.method === "DELETE" && path === "/api/session") return signOut(ctx, req, res);
   if (req.method === "POST" && path === "/api/approvals") return postApproval(ctx, req, res);
+  if (req.method === "GET" && path === "/api/agent/deployment") return agentDeployment(ctx, req, res);
 
   const account = currentAccount(ctx, req);
   if (!account) return send(res, 401, { error: "Sign in with your wallet" });
@@ -165,9 +167,11 @@ function loss(res: ServerResponse, url: URL): void {
 async function nonce(ctx: Ctx, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const body = await readBody(req);
   if (hasSecretField(body)) return send(res, 400, { error: "The server does not take a key" });
-  const address = stringField(body, "address");
-  if (!address) return send(res, 400, { error: "address is required" });
+  const raw = stringField(body, "address");
+  if (!raw) return send(res, 400, { error: "address is required" });
+  let address: string;
   try {
+    address = paymentAddress(raw);
     paymentKeyHash(address);
   } catch {
     return send(res, 400, { error: "That is not a payment address" });
@@ -180,11 +184,17 @@ async function nonce(ctx: Ctx, req: IncomingMessage, res: ServerResponse): Promi
 async function session(ctx: Ctx, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const body = await readBody(req);
   if (hasSecretField(body)) return send(res, 400, { error: "The server does not take a key" });
-  const address = stringField(body, "address");
+  const raw = stringField(body, "address");
   const nonce = stringField(body, "nonce");
   const signature = stringField(body, "signature");
   const key = stringField(body, "key");
-  if (!address || !nonce || !signature || !key) return send(res, 400, { error: "address, nonce, signature and key are required" });
+  if (!raw || !nonce || !signature || !key) return send(res, 400, { error: "address, nonce, signature and key are required" });
+  let address: string;
+  try {
+    address = paymentAddress(raw);
+  } catch {
+    return send(res, 400, { error: "That is not a payment address" });
+  }
   const stored = takeNonce(ctx.db, nonce);
   if (!stored || stored.address !== address || stored.expiresAt <= Date.now()) return send(res, 401, { error: "That sign-in challenge has expired" });
   const payload = Buffer.from(signMessage(nonce), "utf8").toString("hex");
@@ -285,8 +295,8 @@ async function postApproval(ctx: Ctx, req: IncomingMessage, res: ServerResponse)
   if (!id || !HEX64.test(id)) return send(res, 400, { error: "A co-sign id is the transaction hash" });
   const checked = queueRow(id, JSON.stringify(body));
   if (!checked.request) return send(res, 400, { error: checked.problem ?? "The co-sign request is not usable" });
-  const agent = listAllAgents(ctx).find((a) => tokenMatches(token, a.tokenHash) && a.name === checked.request!.vault);
-  if (!agent) return send(res, 401, { error: "That token does not match this vault" });
+  const agent = agentByTokenHash(ctx.db, tokenHash(token));
+  if (!agent || agent.name !== checked.request.vault) return send(res, 401, { error: "That token does not match this vault" });
   if (approvalById(ctx.db, id)) return send(res, 200, { id, status: "open" });
   insertApproval(ctx.db, {
     id,
@@ -335,6 +345,7 @@ async function recordProtocol(ctx: Ctx, req: IncomingMessage, res: ServerRespons
   const deployment = body.deployment;
   const treasury = stringField(body, "treasury");
   if (!deployment || typeof deployment !== "object" || !treasury) return send(res, 400, { error: "deployment and treasury are required" });
+  if (readProtocol(ctx.db, networkKey(ctx))) return send(res, 409, { error: "Fee settings are already launched" });
   writeProtocol(ctx.db, networkKey(ctx), { ...(deployment as object), treasury });
   note(ctx, account.id, "Fee settings launched", txHash);
   send(res, 200, { txHash });
@@ -450,31 +461,18 @@ function networkKey(ctx: Ctx): string {
   return ctx.config.chainWrites ? "devnet" : ctx.config.env.network;
 }
 
-function listAllAgents(ctx: Ctx) {
-  const rows = ctx.db.prepare("SELECT id, account_id, name, key_hash, float_address, token_hash, created_at FROM agents").all() as {
-    id: string;
-    account_id: string;
-    name: string;
-    key_hash: string;
-    float_address: string;
-    token_hash: string;
-    created_at: string;
-  }[];
-  return rows.map((row) => ({
-    id: row.id,
-    accountId: row.account_id,
-    name: row.name,
-    keyHash: row.key_hash,
-    floatAddress: row.float_address,
-    tokenHash: row.token_hash,
-    createdAt: row.created_at,
-  }));
-}
-
-function tokenMatches(token: string, hash: string): boolean {
-  const got = Buffer.from(tokenHash(token), "hex");
-  const want = Buffer.from(hash, "hex");
-  return got.length === want.length && timingSafeEqual(got, want);
+function agentDeployment(ctx: Ctx, req: IncomingMessage, res: ServerResponse): void {
+  const header = req.headers.authorization ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const agent = token ? agentByTokenHash(ctx.db, tokenHash(token)) : null;
+  if (!agent) return send(res, 401, { error: "That token does not match an agent" });
+  const record = readChain(ctx.db, agent.accountId);
+  const protocol = readProtocol(ctx.db, networkKey(ctx));
+  const vault = record.vaults.find((v) => (v as { name?: string }).name === agent.name);
+  if (!protocol || !record.fleet || !vault) return send(res, 404, { error: "Fund the vault before connecting the agent" });
+  send(res, 200, {
+    record: { network: networkKey(ctx), protocol, fleet: record.fleet, vaults: [vault], txs: [] },
+  });
 }
 
 function mcpConfig(url: URL, name: string, token: string) {
@@ -502,19 +500,14 @@ function publicAgent(agent: { id: string; name: string; keyHash: string; floatAd
 }
 
 function publicApproval(row: { id: string; agentId: string; payload: string; status: string; txHash: string | null; createdAt: string }) {
-  const request = JSON.parse(row.payload) as { vault?: string; amount?: string; fee?: string; unit?: string; validUntil?: number; partialTx?: string };
+  const request = JSON.parse(row.payload) as Record<string, unknown>;
   return {
     id: row.id,
     agentId: row.agentId,
-    vault: request.vault,
-    amount: request.amount,
-    fee: request.fee,
-    unit: request.unit,
-    validUntil: request.validUntil,
-    partialTx: request.partialTx,
     status: row.status,
-    txHash: row.txHash,
+    submittedTx: row.txHash,
     createdAt: row.createdAt,
+    request,
   };
 }
 

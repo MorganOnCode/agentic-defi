@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, Route, Routes, useNavigate } from "react-router-dom";
 
+import { BrowserWallet } from "@meshsdk/core";
+
 import { api, type Account, type Agent, type Approval, type Config } from "./api";
 import { lovelaceToAda, previewLossLimit } from "../src/shared/loss";
-import { enableWallet, installedWallets } from "./wallet";
 import {
   changeLimits,
   closeVault,
@@ -102,13 +103,11 @@ function SignIn({ config, error, onIn }: { config: Config | null; error: string;
     setBusy(name);
     setFail("");
     try {
-      const apiWallet = await enableWallet(name);
-      const enabled = await apiWallet.enable();
-      const address = await enabled.getChangeAddress();
+      const wallet = await BrowserWallet.enable(name);
+      const address = await wallet.getChangeAddress();
       const challenge = await api<{ nonce: string; message: string }>("/api/session/nonce", { method: "POST", body: JSON.stringify({ address }) });
-      const payload = [...new TextEncoder().encode(challenge.message)].map((b) => b.toString(16).padStart(2, "0")).join("");
-      const signed = await enabled.signData(address, payload);
-      const me = await api<Account>("/api/session", { method: "POST", body: JSON.stringify({ address, nonce: challenge.nonce, ...signed }) });
+      const signed = await wallet.signData(challenge.message, address);
+      const me = await api<Account>("/api/session", { method: "POST", body: JSON.stringify({ address, nonce: challenge.nonce, signature: signed.signature, key: signed.key }) });
       onIn(me);
     } catch (e) {
       setFail(e instanceof Error ? e.message : "Sign-in failed");
@@ -137,13 +136,14 @@ function SignIn({ config, error, onIn }: { config: Config | null; error: string;
 
 function OverviewPage({ account, config, walletName, setWalletName }: { account: Account; config: Config | null; walletName: string; setWalletName: (n: string) => void }) {
   const [data, setData] = useState<Overview | null>(null);
+  const [agentId, setAgentId] = useState("");
   const [live, setLive] = useState("");
   const [fail, setFail] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
   const nav = useNavigate();
-  useEffect(() => { api<Overview>("/api/overview").then(setData).catch((e: Error) => setFail(e.message)); }, []);
+  useEffect(() => { api<Overview>("/api/overview").then((o) => { setData(o); setAgentId(o.agents[0]?.id ?? ""); }).catch((e: Error) => setFail(e.message)); }, []);
   const preview = useMemo(() => {
-    const v = data?.vaults[0];
+    const v = vaultFor(data, agentId);
     if (!v) return null;
     try {
       return lovelaceToAda(previewLossLimit({
@@ -156,13 +156,14 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
     } catch {
       return null;
     }
-  }, [data]);
+  }, [data, agentId]);
   async function refresh() {
-    if (!config?.indexerUrl || !data?.networkClock || !data.protocol || !data.fleet || !data.vaults[0] || !walletName) return;
+    const vault = vaultFor(data, agentId);
+    if (!config?.indexerUrl || !data?.networkClock || !data.protocol || !data.fleet || !vault || !walletName) return;
     setFail("");
     try {
       const owner = await ownerOf(walletName, account.address, config.indexerUrl, data.networkClock);
-      const lovelace = await readLoss(owner, data.protocol as never, data.fleet as never, data.vaults[0] as never);
+      const lovelace = await readLoss(owner, data.protocol as never, data.fleet as never, vault as never);
       setLive(lovelaceToAda(lovelace));
     } catch (e) {
       setFail(e instanceof Error ? e.message : "The devnet read failed");
@@ -205,8 +206,9 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
         <div className="ag">
           <WalletPick value={walletName} onChange={setWalletName} />
           <span className="sp" />
+          {config?.chainWrites && <button className="btn" onClick={async () => { setFail(""); try { await api("/api/devnet/fund", { method: "POST" }); } catch (e) { setFail(e instanceof Error ? e.message : "The devnet did not fund this address"); } }}>Add devnet test ADA</button>}
           <button className="btn" disabled={!config?.chainWrites || Boolean(data?.fleet)} onClick={launch}>{data?.fleet ? "Fleet launched" : "Launch fleet"}</button>
-          <button className="btn" disabled={!config?.chainWrites || !data?.vaults[0]} onClick={refresh}>Refresh loss limit</button>
+          <button className="btn" disabled={!config?.chainWrites || !vaultFor(data, agentId)} onClick={refresh}>Refresh loss limit</button>
           <button className="btn p" onClick={() => nav("/agents")}>Add an agent</button>
         </div>
       </div>
@@ -297,8 +299,8 @@ function BudgetPage({ config, walletName, setWalletName }: { config: Config | nu
   }
   async function steer(kind: "freeze" | "limits" | "close") {
     if (!config?.indexerUrl || !overview?.networkClock || !overview.fleet || !overview.protocol || !walletName) return setFail("These actions need the local devnet and a wallet.");
-    const vault = overview.vaults[0];
-    if (kind !== "freeze" && !vault) return setFail("No vault on record.");
+    const vault = vaultFor(overview, agentId);
+    if (kind !== "freeze" && !vault) return setFail("No vault on record for the selected agent.");
     setFail("");
     try {
       const owner = await ownerOf(walletName, overview.account.address, config.indexerUrl, overview.networkClock);
@@ -360,11 +362,14 @@ function ApprovalsPage({ config, walletName, setWalletName }: { config: Config |
     try { await api(`/api/approvals/${id}/decline`, { method: "POST" }); await load(); } catch (e) { setFail(e instanceof Error ? e.message : "Decline failed"); }
   }
   async function approve(row: Approval) {
-    if (!row.partialTx || !config?.indexerUrl || !overview?.networkClock || !walletName) return setFail("Pick a wallet. Approve signs the agent's transaction; it is not sent without that signature.");
+    const vault = overview?.vaults.find((v) => v.name === row.request.vault);
+    if (!config?.indexerUrl || !overview?.networkClock || !overview.protocol || !overview.fleet || !vault || !walletName) {
+      return setFail("Pick a wallet. Approve checks the refill, then signs it. It is not sent without that signature.");
+    }
     setFail("");
     try {
       const owner = await ownerOf(walletName, overview.account.address, config.indexerUrl, overview.networkClock);
-      await cosign(owner, row.partialTx, row.id);
+      await cosign(owner, row.request, overview.protocol as never, overview.fleet as never, vault as never);
       await load();
     } catch (e) {
       setFail(e instanceof Error ? e.message : "The wallet did not sign");
@@ -379,7 +384,7 @@ function ApprovalsPage({ config, walletName, setWalletName }: { config: Config |
       {open.length === 0 && <p className="notice">Nothing is waiting for you.</p>}
       {open.map((r) => (
         <div className="warn" key={r.id}>
-          <div><b>{r.vault}</b> asks for {ada(r.amount)} plus a fee of {ada(r.fee)}, above the co-sign amount.</div>
+          <div><b>{r.request.vault}</b> asks for {ada(r.request.amount)} plus a fee of {ada(r.request.fee)}, above the co-sign amount.</div>
           <span className="sp" />
           <button className="btn p" onClick={() => approve(r)}>Approve and sign</button>
           <button className="btn" onClick={() => decline(r.id)}>Decline</button>
@@ -454,6 +459,16 @@ function SettingsPage({ account, onAccount, onOut }: { account: Account; onAccou
       {fail && <p className="err">{fail}</p>}
     </main>
   );
+}
+
+function vaultFor(data: Overview | null, agentId: string) {
+  const agent = data?.agents.find((a) => a.id === agentId);
+  return data?.vaults.find((v) => v.name === agent?.name);
+}
+
+function installedWallets(): string[] {
+  const cardano = (window as unknown as { cardano?: Record<string, { enable?: unknown }> }).cardano ?? {};
+  return Object.entries(cardano).filter(([, w]) => typeof w?.enable === "function").map(([name]) => name);
 }
 
 function WalletPick({ value, onChange }: { value: string; onChange: (n: string) => void }) {
