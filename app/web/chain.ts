@@ -61,7 +61,12 @@ export async function ownerOf(walletName: string, address: string, indexerUrl: s
     signTx: (tx: string, partial?: boolean) => browser.signTx(tx, partial ?? false),
     submitTx: (tx: string) => provider.submitTx(tx),
   };
-  const network = clock.slotConfig
+  const network = networkOf(clock);
+  return { provider, wallet, network, address };
+}
+
+function networkOf(clock: Clock): ReturnType<typeof customNetwork> {
+  return clock.slotConfig
     ? clock as ReturnType<typeof customNetwork>
     : customNetwork({
         name: clock.name ?? "devnet",
@@ -70,7 +75,12 @@ export async function ownerOf(walletName: string, address: string, indexerUrl: s
         epochLength: clock.epochLength ?? 0,
         ...(clock.magic !== undefined ? { magic: clock.magic } : {}),
       });
-  return { provider, wallet, network, address };
+}
+
+/** Whether the fleet is frozen now, read from the chain; it needs no wallet. */
+export async function fleetFrozen(indexerUrl: string, clock: Clock, fleet: SettingsDeployment): Promise<boolean> {
+  const reader = new Fleet({ provider: new YaciProvider(indexerUrl), network: networkOf(clock) }, fleet);
+  return (await reader.read()).frozen;
 }
 
 async function send(owner: Owner, built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }): Promise<string> {
@@ -196,20 +206,23 @@ export async function readLoss(owner: Owner, protocol: SettingsDeployment & { tr
   return lossLimit(current, state.state, now, float);
 }
 
-export async function freezeFleet(owner: Owner, fleet: SettingsDeployment, onStep: (step: Step) => void): Promise<void> {
+// Freeze and unfreeze are the same two steps on the fleet Settings: propose
+// the new threshold, wait for the apply delay, then apply exactly that value.
+export async function steerFleet(owner: Owner, fleet: SettingsDeployment, kind: "freeze" | "unfreeze", onStep: (step: Step) => void): Promise<void> {
   const apiFleet = new Fleet({ provider: owner.provider, network: owner.network, wallet: owner.wallet as never }, fleet);
-  onStep({ id: "freeze", label: "Propose freeze", state: "signing" });
-  const proposed = await apiFleet.proposeFreeze();
+  const verb = kind === "freeze" ? "freeze" : "unfreeze";
+  onStep({ id: kind, label: `Propose ${verb}`, state: "signing" });
+  const proposed = kind === "freeze" ? await apiFleet.proposeFreeze() : await apiFleet.proposeUnfreeze();
   const hash = await send(owner, proposed.built);
-  await post("/api/chain/note", { txHash: hash, label: "Fleet freeze proposed" });
-  onStep({ id: "freeze", label: "Propose freeze", state: "done", detail: hash });
-  onStep({ id: "apply", label: "Apply freeze", state: "waiting" });
+  await post("/api/chain/note", { txHash: hash, label: `Fleet ${verb} proposed` });
+  onStep({ id: kind, label: `Propose ${verb}`, state: "done", detail: hash });
+  onStep({ id: `${kind}-apply`, label: `Apply ${verb}`, state: "waiting" });
   while ((await chainTime(owner.provider)) < proposed.applyAfter) await new Promise((r) => setTimeout(r, 1000));
-  onStep({ id: "apply", label: "Apply freeze", state: "signing" });
+  onStep({ id: `${kind}-apply`, label: `Apply ${verb}`, state: "signing" });
   const applied = await apiFleet.applyPending(undefined, proposed.value);
   const applyHash = await send(owner, applied);
-  await post("/api/chain/note", { txHash: applyHash, label: "Fleet frozen" });
-  onStep({ id: "apply", label: "Apply freeze", state: "done", detail: applyHash });
+  await post("/api/chain/note", { txHash: applyHash, label: kind === "freeze" ? "Fleet frozen" : "Fleet unfrozen" });
+  onStep({ id: `${kind}-apply`, label: `Apply ${verb}`, state: "done", detail: applyHash });
 }
 
 export async function changeLimits(

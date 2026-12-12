@@ -10,11 +10,12 @@ import {
   changeLimits,
   closeVault,
   cosign,
-  freezeFleet,
+  fleetFrozen,
   fundVault,
   launchFleet,
   ownerOf,
   readLoss,
+  steerFleet,
   type Step,
 } from "./chain";
 
@@ -211,6 +212,7 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
   const nav = useNavigate();
   const reload = () => api<Overview>("/api/overview").then((o) => { setData(o); setAgentId((cur) => cur || (o.agents[0]?.id ?? "")); });
   useEffect(() => { reload().catch((e: Error) => setFail(e.message)); }, []);
+  const frozen = useFrozen(config, data);
   const preview = useMemo(() => {
     const v = vaultFor(data, agentId);
     if (!v) return null;
@@ -326,8 +328,8 @@ function OverviewPage({ account, config, walletName, setWalletName }: { account:
         </div>
         <div className="card stat">
           <div className="lab">Fleet</div>
-          <div className="big sm">{data?.fleet ? "Launched" : "Not launched"}</div>
-          <p className="mu">{data?.fleet ? "Freeze it from Budget" : "Launch it to add agents"}</p>
+          <div className="big sm">{!data?.fleet ? "Not launched" : frozen ? "Frozen" : "Running"}</div>
+          <p className="mu">{!data?.fleet ? "Launch it to add agents" : frozen ? "No vault pays. Unfreeze it from Budget" : "Freeze it from Budget"}</p>
         </div>
       </div>
       {doneCount < setup.length && (
@@ -473,6 +475,7 @@ function BudgetPage({ config, walletName, setWalletName }: { config: Config | nu
     return () => window.clearTimeout(t);
   }, [maxSpendAda, periodHours, expiryDays, floatAda]);
   const vault = vaultFor(overview, agentId);
+  const frozen = useFrozen(config, overview, busy);
   const ready = Boolean(overview && config?.chainWrites && walletName);
   const onStep = (s: Step) => setSteps((prev) => [...prev.filter((p) => p.id !== s.id), s]);
   async function run(kind: string, work: () => Promise<string | void>) {
@@ -506,9 +509,9 @@ function BudgetPage({ config, walletName, setWalletName }: { config: Config | nu
     onStep({ id: "limits", label: "Change limits", state: "done", detail: tx });
     return `New limits are on chain in transaction ${tx}.`;
   });
-  const freeze = () => run("freeze", async () => {
-    await freezeFleet(await owner(), overview!.fleet as never, onStep);
-    return "Every agent in the fleet is frozen. No vault pays until you unfreeze.";
+  const steer = (kind: "freeze" | "unfreeze") => run(kind, async () => {
+    await steerFleet(await owner(), overview!.fleet as never, kind, onStep);
+    return kind === "freeze" ? "Every agent in the fleet is frozen. No vault pays until you unfreeze." : "The fleet runs again. Each vault pays within its own limits.";
   });
   const close = () => run("close", async () => {
     if (!vault) throw new Error("No vault on record for the selected agent.");
@@ -569,8 +572,17 @@ function BudgetPage({ config, walletName, setWalletName }: { config: Config | nu
       <section className="card danger-zone">
         <h2>Ground and close</h2>
         <div className="zone-row">
-          <div><b>Freeze all agents</b><span className="mu">Stops every vault in the fleet from paying. Takes two signatures.</span></div>
-          <button className="btn" disabled={!ready || busy !== "" || !overview?.fleet} onClick={freeze}>{busy === "freeze" ? "Freezing" : "Freeze all agents"}</button>
+          {frozen ? (
+            <>
+              <div><b>Unfreeze all agents</b><span className="mu">The fleet is frozen. Unfreezing lets every vault pay again within its limits. Takes two signatures.</span></div>
+              <button className="btn" disabled={!ready || busy !== "" || !overview?.fleet} onClick={() => steer("unfreeze")}>{busy === "unfreeze" ? "Unfreezing" : "Unfreeze all agents"}</button>
+            </>
+          ) : (
+            <>
+              <div><b>Freeze all agents</b><span className="mu">Stops every vault in the fleet from paying. Takes two signatures.</span></div>
+              <button className="btn" disabled={!ready || busy !== "" || !overview?.fleet || frozen === null} onClick={() => steer("freeze")}>{busy === "freeze" ? "Freezing" : "Freeze all agents"}</button>
+            </>
+          )}
         </div>
         <div className="zone-row">
           <div><b>Close this vault</b><span className="mu">Ends this agent's budget and returns the vault's balance and stake deposits to your wallet.</span></div>
@@ -616,6 +628,7 @@ function ApprovalsPage({ config, walletName, onCount }: { config: Config | null;
       setBusy("");
     }
   }
+  const now = useNow(15_000);
   const open = rows.filter((r) => r.status === "open");
   const past = rows.filter((r) => r.status !== "open");
   return (
@@ -628,9 +641,12 @@ function ApprovalsPage({ config, walletName, onCount }: { config: Config | null;
             <span className="lab">{r.request.vault} asks for</span>
             <div className="big">{ada(r.request.amount)}</div>
             <span className="mu">plus a protocol fee of {ada(r.request.fee)} · asked {r.createdAt.slice(0, 16).replace("T", " ")} UTC</span>
+            {r.request.validUntil <= now
+              ? <span className="pill wa">Expired. The agent must ask again.</span>
+              : <span className="mu">Valid for {timeLeft(r.request.validUntil - now)} more</span>}
           </div>
           <div className="ask-actions">
-            <button className="btn p" disabled={busy !== ""} onClick={() => approve(r)}>{busy === r.id ? "Waiting for the wallet" : "Approve and sign"}</button>
+            <button className="btn p" disabled={busy !== "" || r.request.validUntil <= now} onClick={() => approve(r)}>{busy === r.id ? "Waiting for the wallet" : "Approve and sign"}</button>
             <button className="btn" disabled={busy !== ""} onClick={() => decline(r.id)}>Decline</button>
           </div>
         </div>
@@ -743,6 +759,35 @@ function Copy({ text }: { text: string }) {
       try { await navigator.clipboard.writeText(text); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); }
     }}><Icon name="copy" size={14} />{copied ? "Copied" : "Copy"}</button>
   );
+}
+
+// The fleet's frozen flag lives on chain, so it is read there; null while
+// unknown (no fleet, no devnet, or the read failed). `again` rereads it after
+// a steer action ends.
+function useFrozen(config: Config | null, data: Overview | null, again?: unknown): boolean | null {
+  const [frozen, setFrozen] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!config?.indexerUrl || !data?.networkClock || !data.fleet) return setFrozen(null);
+    let live = true;
+    fleetFrozen(config.indexerUrl, data.networkClock, data.fleet as never).then((f) => { if (live) setFrozen(f); }).catch(() => { if (live) setFrozen(null); });
+    return () => { live = false; };
+  }, [config, data, again]);
+  return frozen;
+}
+
+function useNow(everyMs: number): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), everyMs);
+    return () => window.clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
+
+function timeLeft(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min >= 60) return `${Math.floor(min / 60)} h ${min % 60} min`;
+  return min >= 1 ? `${min} min` : "under a minute";
 }
 
 function vaultFor(data: Overview | null, agentId: string) {

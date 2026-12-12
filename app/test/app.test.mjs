@@ -238,3 +238,16 @@ describe("chain writes and email", () => {
     assert.equal(body.email, "ada@example.com");
   });
 });
+
+describe("activity", () => {
+  // Intent: the Activity page promises newest first (careful review finding activity-order).
+  it("lists an account's transactions newest first", async () => {
+    const { openDb, insertAccount, insertActivity, listActivity } = await import("../dist/db.js");
+    const db = openDb(join(mkdtempSync(join(tmpdir(), "lg1-activity-")), "app.sqlite"));
+    insertAccount(db, { id: "acct", address: "addr_test1example", paymentKeyHash: "00".repeat(28), email: null });
+    insertActivity(db, { id: "a", accountId: "acct", label: "Fleet launched", txHash: "aa", at: "2026-12-12T08:47:00.000Z" });
+    insertActivity(db, { id: "b", accountId: "acct", label: "Fleet frozen", txHash: "bb", at: "2026-12-12T08:50:00.000Z" });
+    insertActivity(db, { id: "c", accountId: "acct", label: "Fleet unfrozen", txHash: "cc", at: "2026-12-12T08:50:00.000Z" });
+    assert.deepEqual(listActivity(db, "acct").map((r) => r.label), ["Fleet unfrozen", "Fleet frozen", "Fleet launched"]);
+  });
+});

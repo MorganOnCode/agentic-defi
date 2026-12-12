@@ -2,7 +2,7 @@
   "name": "agentic-defi-app",
   "version": "0.0.0",
   "private": true,
-  "description": "devex-hackathon user app: CIP-30 sign-in, own agent over MCP, vault budget, approvals and steer",
+  "description": "LG1 by Lovegate, the user app: CIP-30 sign-in, own agent over MCP, vault budget, approvals and steer",
   "type": "module",
   "engines": {
     "node": ">=22"

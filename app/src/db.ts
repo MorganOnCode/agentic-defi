@@ -329,7 +329,7 @@ export function insertActivity(db: DatabaseSync, row: ActivityRow): void {
 }
 
 export function listActivity(db: DatabaseSync, accountId: string): ActivityRow[] {
-  const rows = db.prepare("SELECT id, account_id, label, tx_hash, at FROM activity WHERE account_id = ? ORDER BY at").all(accountId) as {
+  const rows = db.prepare("SELECT id, account_id, label, tx_hash, at FROM activity WHERE account_id = ? ORDER BY at DESC, rowid DESC").all(accountId) as {
     id: string;
     account_id: string;
     label: string;

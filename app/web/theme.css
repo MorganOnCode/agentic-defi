@@ -149,6 +149,7 @@ pre.box { margin: 0; padding: 12px 14px; background: var(--surface-2); border: 1
 /* Approvals */
 .ask { flex-direction: row; align-items: center; gap: 20px; border-color: var(--warn-line); background: linear-gradient(90deg, var(--warn-soft), var(--surface) 60%); }
 .ask-main { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.ask-main .pill { align-self: flex-start; margin-top: 4px; }
 .ask-actions { display: flex; gap: 8px; }
 .ticks { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; color: var(--fg-2); }
 .ticks li { display: flex; align-items: center; gap: 8px; }
