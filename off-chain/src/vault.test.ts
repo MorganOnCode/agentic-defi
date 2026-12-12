@@ -10,6 +10,8 @@ import {
   decodeBudgetState,
   feeOwed,
   lossLimit,
+  PROPOSE_TTL_MS,
+  proposalWindow,
   spenderScriptsOf,
   vaultDatum,
   type VaultContext,
@@ -153,5 +155,32 @@ describe.runIf(hasBundledBlueprint())("vault datum", () => {
       scriptHash: ruleHash,
     });
     expect(out[1]).toEqual(part[1]);
+  });
+});
+
+describe("Settings proposal window", () => {
+  // The hosted console's Freeze every agent press on preprod: pressed at
+  // 07:49:42 UTC with the latest block at 07:49:14; the next block came at
+  // 07:50:40. A window of 60 s from the latest block ended at 07:50:14, so the
+  // proposal expired in the mempool and never landed.
+  const latestBlock = Date.UTC(2026, 11, 12, 7, 49, 14);
+  const pressed = Date.UTC(2026, 11, 12, 7, 49, 42);
+  const nextBlock = Date.UTC(2026, 11, 12, 7, 50, 40);
+
+  it("keeps that press's proposal valid until the next block", () => {
+    const w = proposalWindow(latestBlock, pressed, PROPOSE_TTL_MS);
+    expect(w.validFrom).toBe(latestBlock);
+    expect(w.validFrom + w.ttlMs).toBe(Date.UTC(2026, 11, 12, 7, 52, 42));
+    expect(w.validFrom + w.ttlMs).toBeGreaterThan(nextBlock);
+  });
+
+  it("starts at the latest block when the clock is behind the chain", () => {
+    const w = proposalWindow(latestBlock, latestBlock - 30_000, PROPOSE_TTL_MS);
+    expect(w).toEqual({ validFrom: latestBlock, ttlMs: 180_000 });
+  });
+
+  it("starts at most five minutes after the latest block when the clock is far ahead", () => {
+    const w = proposalWindow(latestBlock, latestBlock + 3_600_000, PROPOSE_TTL_MS);
+    expect(w).toEqual({ validFrom: latestBlock, ttlMs: 480_000 });
   });
 });

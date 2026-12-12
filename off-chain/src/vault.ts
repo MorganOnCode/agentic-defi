@@ -72,8 +72,39 @@ export const MAX_FLOOR_LOVELACE = 1_000_000n;
 /** How long an agent spend stays valid, at most. */
 export const SPEND_TTL_MS = 10 * 60_000;
 
-/** How long a Settings proposal stays valid by default; apply waits for it to end. */
-export const PROPOSE_TTL_MS = 60_000;
+/**
+ * How long a Settings proposal stays valid by default, counted from when it is
+ * built; apply waits for it to end. Preprod makes a block every 20 s on
+ * average but goes 60 s without one about one time in twenty, and 180 s about
+ * one time in ten thousand (each 1 s slot has a 5% chance of a block), so a
+ * shorter window can expire in the mempool before any block takes it.
+ */
+export const PROPOSE_TTL_MS = 180_000;
+
+/**
+ * The most a proposal's window may start after the latest block's time. A
+ * clock set ahead would otherwise push the window, and so the apply, that far
+ * into the future; preprod going five minutes without a block is not expected.
+ */
+export const MAX_PROPOSE_CLOCK_LEAD_MS = 5 * 60_000;
+
+/**
+ * Validity of a Settings proposal: from the latest block's time, which the
+ * node has already passed, to `windowMs` after now. Counting the end from the
+ * latest block instead would shorten the window by however long ago that
+ * block was, before the wait for the next block even starts. The Settings
+ * validator reads only the upper bound (spend.ak in ContractsLibrary), so the
+ * lower bound may lie in the past. A clock behind the chain starts the window
+ * at the block's time.
+ */
+export function proposalWindow(
+  blockTime: number,
+  clock: number,
+  windowMs: number,
+): { validFrom: number; ttlMs: number } {
+  const start = Math.min(Math.max(blockTime, clock), blockTime + MAX_PROPOSE_CLOCK_LEAD_MS);
+  return { validFrom: blockTime, ttlMs: start - blockTime + windowMs };
+}
 
 /** A Settings instance this project launched: enough to re-derive its script. */
 export type SettingsDeployment = {
@@ -551,8 +582,9 @@ export type ChainInput = {
   /** Replaces the builder's script evaluator (tests use it to send attacks to the node). */
   evaluator?: IEvaluator;
   /**
-   * How long a Settings proposal stays valid (default PROPOSE_TTL_MS). It must
-   * outlast block production plus submission; a freeze applies only after it.
+   * How long a Settings proposal stays valid after it is built (default
+   * PROPOSE_TTL_MS). It must outlast the longest wait for a block plus
+   * submission; a freeze applies only after it.
    */
   proposeTtlMs?: number;
   /**
@@ -699,7 +731,8 @@ export class SettingsInstance {
 
   /**
    * Propose `value`, keeping the current value until applied. `current` must be
-   * the current value as data (the library rewrites the datum from it).
+   * the current value as data (the library rewrites the datum from it). `now`,
+   * when given, is taken as both the latest block's time and the clock.
    */
   async propose(
     value: Data,
@@ -708,14 +741,13 @@ export class SettingsInstance {
     snapshot?: SettingsSnapshot,
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     if (!this.input.wallet) throw new Error("A wallet holding the Settings key is needed");
-    const validFrom = now ?? (await chainTime(this.input.provider));
+    const blockTime = now ?? (await chainTime(this.input.provider));
     // Build from the output the caller checked, when given: a newer one may
     // hold a proposal the caller did not see and would replace.
     const { utxo, datum } = snapshot ?? (await this.fetch());
     const timing = {
-      validFrom,
+      ...proposalWindow(blockTime, now ?? Date.now(), this.input.proposeTtlMs ?? PROPOSE_TTL_MS),
       applyDelay: this.deployment.applyDelay,
-      ttlMs: this.input.proposeTtlMs ?? PROPOSE_TTL_MS,
     };
     const builder = newBuilder(this.input);
     const built = await builder.build(

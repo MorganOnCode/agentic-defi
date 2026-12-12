@@ -163,6 +163,15 @@ M-of-N floor fails, so no agent can spend. The owner can still close any vault:
 The owner chooses the fleet Settings delay when launching it; 0 lets a freeze
 apply as soon as its proposal window closes.
 
+A Settings proposal (freeze, unfreeze, members, protocol fee) is valid from the
+latest block's time until three minutes after the client builds it. The
+Settings validator anchors the apply on the window's upper bound, so a longer
+window delays the apply by the same amount; three minutes is the trade-off
+that keeps a proposal alive through a stretch without blocks (preprod goes 60
+s without one about one time in twenty) while a freeze still applies within
+minutes. Counting the window from the latest block instead would shorten it by
+that block's age.
+
 ## Vesting drip (optional)
 
 A treasury can feed a vault on a schedule instead of funding it in one go. It
