@@ -39,7 +39,6 @@ fi
 . scripts/proc-start.sh
 LAUNCH_ID=""
 REGISTERED=""
-CLIENTS_PID=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -105,11 +104,20 @@ teardown() {
   status=${1:-$?}
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
   # Interrupted while the clients run (see below): stop them too, as a
-  # Ctrl-C would if they shared this script's process group. Set only while
-  # this script waits for them, so their leader has not been reaped and no
-  # other process can have its number; this comes before any command that
-  # starts a process, since waiting for one could reap it.
-  [ -z "$CLIENTS_PID" ] || kill -TERM "-$CLIENTS_PID" 2>/dev/null || true
+  # Ctrl-C would if they shared this script's process group. They start only
+  # after writing their group's identity to devnet-clients-id in the launch's
+  # folder and then finding no devnet-clients-cancel there, so this writes
+  # devnet-clients-cancel before reading devnet-clients-id: either they see it
+  # and stop, or their group is named there, and it is signalled only while
+  # its leader still has that number and start.
+  if [ -n "$LAUNCH_ID" ] && [ -d ".devnet-home/$LAUNCH_ID" ]; then
+    (: > ".devnet-home/$LAUNCH_ID/devnet-clients-cancel") 2>/dev/null || true
+    ids="$(cat ".devnet-home/$LAUNCH_ID/devnet-clients-id" 2>/dev/null)" || ids=""
+    case "${ids%% *}" in
+      '' | 0* | *[!0-9]*) ;;
+      *) [ "$(group_start "${ids%% *}")" != "$ids" ] || kill -TERM "-${ids%% *}" 2>/dev/null || true ;;
+    esac
+  fi
   # The log is this launch's only once it started; before that it is a
   # previous run's.
   if [ "$status" -ne 0 ] && [ -n "$LAUNCH_ID" ]; then
@@ -190,8 +198,6 @@ else
   sh scripts/devnet-clients.sh "$LAUNCH_ID" "$LAUNCH_PGID" "$LAUNCH_STARTED" "$$" &
   set +m
 fi
-CLIENTS_PID=$!
 r=0
-wait "$CLIENTS_PID" || r=$?
-CLIENTS_PID=""
+wait "$!" || r=$?
 exit "$r"

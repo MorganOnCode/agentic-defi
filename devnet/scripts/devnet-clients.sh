@@ -19,6 +19,12 @@ LAUNCH_STARTED=$3
 own="$(group_start $$)"
 [ "${own%% *}" = "$$" ] && [ "$PPID" = "$4" ] ||
   { echo "✗ The devnet test's clients did not get a process group of their own."; exit 1; }
+# The group's identity, for devnet-test.sh to signal if it is interrupted,
+# written before looking for its cancellation (see teardown there).
+printf '%s\n' "$own" > ".devnet-home/$LAUNCH_ID/devnet-clients-id" ||
+  { echo "✗ Could not record the devnet test's clients."; exit 1; }
+[ ! -e ".devnet-home/$LAUNCH_ID/devnet-clients-cancel" ] ||
+  { echo "The devnet test was interrupted before its clients started."; exit 1; }
 
 # Every request of the readiness probe, the smoke test and the suites goes
 # through devnet-owner.mjs --proxy, which forwards a connection only after
