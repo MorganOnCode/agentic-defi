@@ -44,7 +44,7 @@ dev:
 
 # A devnet leaves nothing to build. `clean` stops the devnets this checkout's
 # `dev` and `test` started, if any is still running (never any other: see
-# scripts/devnet-stop.sh), and clears the connection details `dev` published
+# scripts/devnet-stop.sh, which also names its one rare exception), and clears the connection details `dev` published
 # to ../.env. A no-op when nothing is running.
 clean:
     @sh scripts/devnet-stop.sh

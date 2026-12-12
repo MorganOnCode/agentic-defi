@@ -14,7 +14,12 @@
 # shutdown, a member it saw while the leader was confirmed still alive with
 # the same start time (the kernel does not hand out a group's number again
 # while any member lives). It stops signalling as soon as the number belongs
-# to another process or cannot be checked. A record is removed only when its
+# to another process or cannot be checked. The check and the signal are two
+# steps no shell or Node call can join (only Linux pidfd binds a signal to one
+# exact process, and never to a group), so a group that empties and whose
+# number is handed to a new group in between would get the signal; that rare
+# case is accepted rather than refusing to stop where the two cannot be joined.
+# A record is removed only when its
 # group is empty or its number provably belongs to another process; otherwise
 # it keeps the record and fails, so `just clean` stops before clearing ../.env
 # and can run again. The wrapper's PID file (devnet/.devnet-home/.yaci-cli/
