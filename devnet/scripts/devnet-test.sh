@@ -197,6 +197,18 @@ esac
 # group the proxy follows holds this test's clients and nothing of the
 # caller's. A child that does not lead its own group, or is not this script's
 # child, refuses to run.
+#
+# An interrupt while this starts the child and reads its identity is held
+# until both are known, so teardown never runs knowing only part of it. The
+# start counts only if the process still has this script as its parent
+# after the start was read: it stops being this script's child only when
+# this script reaps it, and no other process takes its number as this
+# script's child meanwhile, so the start read was the child's. Once the
+# child has been waited for, its number is forgotten and teardown signals
+# nothing.
+pending=""
+trap 'pending=130' INT
+trap 'pending=143' TERM
 if command -v setsid >/dev/null 2>&1; then
   setsid sh scripts/devnet-clients.sh "$LAUNCH_ID" "$LAUNCH_PGID" "$LAUNCH_STARTED" "$$" &
 else
@@ -205,7 +217,13 @@ else
   set +m
 fi
 CLIENTS_PID=$!
-CLIENTS_STARTED="$(start_of "$CLIENTS_PID")"
+CLIENTS_STARTED="$(s="$(start_of "$CLIENTS_PID")" &&
+  [ "$(ps -o ppid= -p "$CLIENTS_PID" 2>/dev/null | tr -d ' ')" = "$$" ] && printf '%s\n' "$s")" ||
+  CLIENTS_STARTED=""
+trap 'teardown 130' INT
+trap 'teardown 143' TERM
+[ -z "$pending" ] || teardown "$pending"
 r=0
 wait "$CLIENTS_PID" || r=$?
+CLIENTS_PID=""
 exit "$r"
