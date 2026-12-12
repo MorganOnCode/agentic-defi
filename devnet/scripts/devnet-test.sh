@@ -42,6 +42,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 LAUNCH_ID=""
+PROXY_STATE=""
 
 # Stop the whole devnet: the wrapper, yaci-cli and every component
 # (cardano-node, submit-api, ogmios, yaci-store), by this launch's process
@@ -99,7 +100,7 @@ teardown() {
   if ! stop_devnet; then
     [ "$status" -ne 0 ] || status=1
   fi
-  [ -z "${PROXY_STATE:-}" ] || rm -f "$PROXY_STATE"
+  [ -z "$PROXY_STATE" ] || rm -f "$PROXY_STATE"
   exit "$status"
 }
 trap teardown EXIT
@@ -122,7 +123,8 @@ fi
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet as a recorded launch leading its own process group
 # (scripts/devnet-launch.sh), so teardown, or a later `just clean` if this
-# script is killed outright, stops exactly this devnet. `setsid` gives it the
+# script is killed outright, stops this devnet and checks it before every
+# signal (see scripts/devnet-stop.sh). `setsid` gives it the
 # group on Linux; job control does elsewhere (macOS). Without one,
 # devnet-launch.sh refuses to start, and this fails before probing anything.
 LAUNCH_ID="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -161,7 +163,7 @@ owner_check() { node scripts/devnet-owner.mjs "$LAUNCH_PGID" "$LAUNCH_STARTED"; 
 # naming this launch as the server of its upstream connection, so no request
 # reaches another server, even briefly. It stops when this script exits.
 PROXY_STATE=".devnet-launches/$LAUNCH_ID.proxy"
-node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" &
+node scripts/devnet-owner.mjs --proxy "$LAUNCH_PGID" "$LAUNCH_STARTED" "$PROXY_STATE" "$$" &
 waited=0
 until [ -s "$PROXY_STATE" ]; do
   [ "$waited" -lt 50 ] || { echo "✗ The devnet request proxy did not start."; exit 1; }

@@ -1,4 +1,4 @@
-# Stop devnet launches this checkout recorded, and nothing else.
+# Stop devnet launches this checkout recorded, checking each before every signal.
 #
 #   sh scripts/devnet-stop.sh       every launch in .devnet-launches/
 #                                   (for `just clean`)
@@ -15,16 +15,18 @@
 # the same start time (the kernel does not hand out a group's number again
 # while any member lives). It stops signalling as soon as the number belongs
 # to another process or cannot be checked. The check and the signal are two
-# steps no shell or Node call can join (only Linux pidfd binds a signal to one
-# exact process, and never to a group), so a group that empties and whose
-# number is handed to a new group in between would get the signal; that rare
-# case is accepted rather than refusing to stop where the two cannot be joined.
+# steps this portable script does not join: shell and Node signal a group by
+# its number, and only Linux pidfds (with PIDFD_SIGNAL_PROCESS_GROUP since
+# Linux 6.9) can bind a group signal to the leader that was checked. So a
+# group that empties and whose number is handed to a new group in between
+# would get the signal; that rare case is accepted rather than refusing to
+# stop where the two cannot be joined.
 # A record is removed only when its
 # group is empty or its number provably belongs to another process; otherwise
 # it keeps the record and fails, so `just clean` stops before clearing ../.env
-# and can run again. The wrapper's PID file (devnet/.devnet-home/.yaci-cli/
-# yaci-cli.pid, one per checkout) is the wrapper's to remove when its yaci-cli
-# closes; this never touches it.
+# and can run again. With a record it removes the launch's own wrapper home,
+# devnet/.devnet-home/ID, which holds the wrapper's PID file; it never reads
+# that file.
 set -eu
 
 DIR=.devnet-launches
@@ -181,6 +183,11 @@ elif [ -d "$DIR" ]; then
 else
   set --
 fi
+# The launch has ended: forget its record and its wrapper home.
+retire() {
+  rm -f "$rec"
+  rm -rf ".devnet-home/$id"
+}
 for id in "$@"; do
   # Records only: not ID.tmp, ID.cancel or ID.refused.
   case "$id" in *[!0-9a-f]* | '') continue ;; esac
@@ -199,12 +206,12 @@ for id in "$@"; do
   known=""
   left="$(members "$pgid")" || { echo "✗ Cannot list process group $pgid; kept its record."; status=1; continue; }
   if [ -z "$left" ]; then
-    rm -f "$rec" # the launch has ended
+    retire # the launch has ended
     continue
   fi
   if ! alive "$pgid"; then
     if ended "$pgid"; then
-      rm -f "$rec" # its last processes exited meanwhile
+      retire # its last processes exited meanwhile
       continue
     fi
     echo "✗ Process group $pgid has no leader left, so it cannot be confirmed as the devnet this checkout started; left it running and kept its record. See it with: pgrep -l -g $pgid"
@@ -217,11 +224,11 @@ for id in "$@"; do
   # Whatever the last check said, a group that is empty now has stopped.
   case "$r" in 1 | 2 | 3) if ended "$pgid"; then r=4; fi ;; esac
   case "$r" in
-    0 | 4) rm -f "$rec" ;;
+    0 | 4) retire ;;
     1)
       now="$(start_of "$pgid")"
       if [ -n "$now" ] && [ "$now" != "$started" ]; then
-        rm -f "$rec" # its number now leads another process: the launch has ended
+        retire # its number now leads another process: the launch has ended
       else
         echo "✗ Could not check process group $pgid; kept its record."
         status=1

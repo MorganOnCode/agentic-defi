@@ -10,7 +10,7 @@
 //                                                 with the reason on stdout;
 //                                                 1 otherwise, with the reason
 //                                                 on stderr
-//   node scripts/devnet-owner.mjs --proxy PGID STARTED FILE
+//   node scripts/devnet-owner.mjs --proxy PGID STARTED FILE PARENT
 //                                                 serve both ports on new
 //                                                 127.0.0.1 ports, written to
 //                                                 FILE as "API ADMIN"; each
@@ -23,7 +23,10 @@
 //                                                 an ended launch appends
 //                                                 "failed" to FILE and stops
 //                                                 the proxy, as does the exit
-//                                                 of the process that started it
+//                                                 of PARENT, the process that
+//                                                 started it (checked from the
+//                                                 start, so a parent that is
+//                                                 already gone is noticed)
 //
 // Run from devnet/ (no exec bit; see the interface contract). It sends no
 // HTTP. A listener is attributed through a connection to the exact address
@@ -102,9 +105,9 @@ if (process.argv[2] === "--free") {
 }
 
 const proxy = process.argv[2] === "--proxy";
-const [group, started, stateFile] = process.argv.slice(proxy ? 3 : 2);
-if (!/^[1-9][0-9]*$/.test(group ?? "") || !started || (proxy && !stateFile)) {
-  fail("usage: devnet-owner.mjs PGID STARTED, --proxy PGID STARTED FILE, or --free");
+const [group, started, stateFile, parent] = process.argv.slice(proxy ? 3 : 2);
+if (!/^[1-9][0-9]*$/.test(group ?? "") || !started || (proxy && (!stateFile || !/^[1-9][0-9]*$/.test(parent ?? "")))) {
+  fail("usage: devnet-owner.mjs PGID STARTED, --proxy PGID STARTED FILE PARENT, or --free");
 }
 if (proxy) process.on("exit", (code) => code === 0 || appendFileSync(stateFile, "failed\n"));
 
@@ -142,8 +145,9 @@ const serverPids = async (clientPort, port) => {
 };
 
 if (proxy) {
-  const parent = process.ppid;
-  setInterval(() => process.ppid === parent || process.exit(0), 1000);
+  const orphaned = () => String(process.ppid) !== parent;
+  if (orphaned()) process.exit(0);
+  setInterval(() => orphaned() && process.exit(0), 1000);
   const listening = [];
   for (const port of PORTS) {
     const server = net.createServer((client) => {

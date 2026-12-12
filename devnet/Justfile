@@ -43,9 +43,9 @@ dev:
     @if [ -t 0 ] || ! command -v setsid >/dev/null 2>&1; then set -m 2>/dev/null; sh scripts/devnet-launch.sh --publish; else setsid sh scripts/devnet-launch.sh --publish; fi
 
 # A devnet leaves nothing to build. `clean` stops the devnets this checkout's
-# `dev` and `test` started, if any is still running (never any other: see
-# scripts/devnet-stop.sh, which also names its one rare exception), and clears the connection details `dev` published
-# to ../.env. A no-op when nothing is running.
+# `dev` and `test` started, if any is still running, checking each before every
+# signal (scripts/devnet-stop.sh names the one rare case that check cannot
+# cover), and clears the connection details `dev` published to ../.env. A no-op when nothing is running.
 clean:
     @sh scripts/devnet-stop.sh
     @node scripts/set-env.mjs --clear
