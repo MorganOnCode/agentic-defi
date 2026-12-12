@@ -234,7 +234,10 @@ and for the devnet tests `npm install -g @bloxbean/yaci-devkit@0.12.0`.
 just build                               # on-chain blueprint, off-chain library, console
 CARDANO_INIT_REQUIRE_DEVNET=1 just test  # Aiken tests, unit tests, devnet end-to-end suite
 just frontend                            # the treasury console against preprod
+just app                                 # the user app, beside the landing page
 ```
+
+`just app` serves the user app at `http://127.0.0.1:4174`. It is a separate client from the judges' landing page and the operator console in `frontend/`. Chain writes run only when `.env` points at a local devnet. Sign-in is a CIP-30 wallet; an agent's mnemonic is made with `just -f app/Justfile keygen` and is not sent to the server.
 
 `just frontend` reads `CARDANO_NETWORK` from `.env` (preprod) and a provider
 key from `.env.local`: copy [`.env.example`](.env.example) and set

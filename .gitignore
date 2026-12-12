@@ -2,6 +2,8 @@
 /target/
 build/
 dist/
+app/dist/
+app/data/
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
 

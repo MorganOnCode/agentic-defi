@@ -37,6 +37,19 @@ test-frontend: build-off-chain
     @echo '{{BOLD + CYAN}}▶ frontend · checking · Vite{{NORMAL}}'
     @just -f frontend/Justfile test
 
+# --- App: the user client and its server ----
+build-app: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ app · building · Vite + Node{{NORMAL}}'
+    @just -f app/Justfile build
+
+test-app: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ app · testing · Vite + Node{{NORMAL}}'
+    @just -f app/Justfile test
+
+# Serve the user app (http://127.0.0.1:4174). Does not start the judges' landing page.
+app:
+    @just -f app/Justfile serve
+
 # --- MCP: the agent's vault as MCP tools ---
 build-mcp: build-off-chain
     @echo '{{BOLD + CYAN}}▶ mcp · building · MCP server{{NORMAL}}'
@@ -57,13 +70,13 @@ test-integration:
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain build-frontend build-mcp
+build: build-on-chain build-off-chain build-frontend build-mcp build-app
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-frontend test-mcp test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-mcp test-app test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
@@ -71,6 +84,7 @@ clean:
     just -f off-chain/Justfile clean
     just -f frontend/Justfile clean
     just -f mcp/Justfile clean
+    just -f app/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

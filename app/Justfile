@@ -1,0 +1,30 @@
+# User app: the web client and its server. Part of agentic-defi.
+#
+# It imports the off-chain package (../off-chain, built into its dist/) and
+# reads the root .env for the chain connection. It does not read or write
+# deployments/*.json, and it does not serve the judges' landing page.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+build: _offchain _install
+    @npm run --silent build
+
+test: _offchain _install
+    @npm run --silent typecheck
+    @npm run --silent test
+
+# Print a new agent key on this machine. The mnemonic stays in the terminal;
+# paste only the key hash into the app.
+keygen: build
+    @node dist/keygen.js
+
+# Serve the built client and the API (http://127.0.0.1:4174 by default; APP_PORT moves it).
+serve: build
+    @node dist/server.js
+
+clean:
+    @rm -rf node_modules dist data

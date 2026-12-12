@@ -1,0 +1,194 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { MeshWallet } from "@meshsdk/core";
+
+import { start } from "../dist/server.js";
+
+// Intent: the approved app-core journey (captain's sign-in answer and the plan).
+// The spec's loss-limit example is the fixture: a 7-day key, 10 ADA float and
+// a 50 ADA daily budget is at most 360 ADA (spec/agent-vault.md, threat model).
+
+const SPEC_NOW = 1_796_860_800_000;
+const SPEC_LOSS_LOVELACE = "360000000";
+
+let url = "";
+let close = async () => {};
+let dbPath = "";
+
+before(async () => {
+  dbPath = join(mkdtempSync(join(tmpdir(), "app-core-")), "app.sqlite");
+  const started = await start({
+    port: 0,
+    dbPath,
+    serveClient: false,
+    config: {
+      env: { network: "preprod", networkId: 0, provider: { kind: "koios", network: "preprod" } },
+      provider: null,
+      chainWrites: false,
+      reason: "Preprod stays closed until 13 Dec 18:00 UTC. Chain writes need a local devnet.",
+      indexerUrl: null,
+    },
+  });
+  url = started.url;
+  close = started.close;
+});
+
+after(async () => {
+  await close();
+});
+
+async function signedSession() {
+  const words = MeshWallet.brew();
+  const list = Array.isArray(words) ? words : words.split(" ");
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: list } });
+  const address = await wallet.getChangeAddress();
+  const nonceRes = await fetch(`${url}/api/session/nonce`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ address }),
+  });
+  const nonce = await nonceRes.json();
+  const payload = Buffer.from(nonce.message, "utf8").toString("hex");
+  const signed = await wallet.signData(payload, address);
+  const session = await fetch(`${url}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ address, nonce: nonce.nonce, signature: signed.signature, key: signed.key }),
+  });
+  assert.equal(session.status, 200);
+  const cookie = (session.headers.get("set-cookie") ?? "").split(";")[0];
+  return { cookie, address, words: list };
+}
+
+describe("sign-in", () => {
+  it("opens a session from a CIP-30 signature and stores no mnemonic", async () => {
+    const { cookie, address, words } = await signedSession();
+    const me = await fetch(`${url}/api/me`, { headers: { cookie } });
+    const body = await me.json();
+    assert.equal(body.address, address);
+    assert.equal(body.email, null);
+    assert.equal(readFileSync(dbPath).includes(words.join(" ")), false);
+  });
+
+  it("refuses a body that carries a mnemonic", async () => {
+    const words = MeshWallet.brew();
+    const list = Array.isArray(words) ? words : words.split(" ");
+    const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: list } });
+    const address = await wallet.getChangeAddress();
+    const res = await fetch(`${url}/api/session/nonce`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address, mnemonic: list.join(" ") }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(readFileSync(dbPath).includes(list.join(" ")), false);
+  });
+});
+
+describe("loss limit", () => {
+  it("returns the spec's 360 ADA for a 10 ADA float, 50 ADA a day and a 7-day key", async () => {
+    const q = new URLSearchParams({
+      maxSpendAda: "50",
+      periodHours: "24",
+      expiryDays: "7",
+      floatAda: "10",
+      now: String(SPEC_NOW),
+    });
+    const res = await fetch(`${url}/api/loss-limit?${q}`);
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.lovelace, SPEC_LOSS_LOVELACE);
+    assert.equal(body.ada, "360");
+  });
+});
+
+describe("own agent and approvals", () => {
+  it("registers a key hash, refuses a mnemonic, and ends a declined co-sign", async () => {
+    const { cookie, words } = await signedSession();
+    const refused = await fetch(`${url}/api/agents`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "buyer", keyHash: "ab".repeat(28), floatAddress: "addr_test1qqqq", mnemonic: words.join(" ") }),
+    });
+    assert.equal(refused.status, 400);
+    const created = await fetch(`${url}/api/agents`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        name: "buyer",
+        keyHash: "ab".repeat(28),
+        floatAddress: "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      }),
+    });
+    assert.equal(created.status, 201);
+    const added = await created.json();
+    assert.equal(added.mcp.mcpServers["devex-hackathon"].args.includes("serve-own"), true);
+    assert.equal(added.mcp.mcpServers["devex-hackathon"].env.APP_AGENT_TOKEN, added.token);
+    assert.equal(JSON.stringify(added).includes(words.join(" ")), false);
+
+    const pending = {
+      id: "cd".repeat(32),
+      vault: "buyer",
+      amount: "9000000",
+      fee: "1000000",
+      unit: "lovelace",
+      to: "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      txHash: "cd".repeat(32),
+      partialTx: "84",
+      validUntil: Date.now() + 60_000,
+      createdAt: Date.now(),
+    };
+    const posted = await fetch(`${url}/api/approvals`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${added.token}` },
+      body: JSON.stringify(pending),
+    });
+    assert.equal(posted.status, 201);
+    const open = await (await fetch(`${url}/api/approvals`, { headers: { cookie } })).json();
+    assert.equal(open.approvals.filter((r) => r.status === "open").length, 1);
+    const declined = await fetch(`${url}/api/approvals/${pending.id}/decline`, { method: "POST", headers: { cookie } });
+    assert.equal(declined.status, 200);
+    const after = await (await fetch(`${url}/api/approvals`, { headers: { cookie } })).json();
+    assert.equal(after.approvals.find((r) => r.id === pending.id)?.status, "declined");
+    const again = await fetch(`${url}/api/approvals/${pending.id}/submitted`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ txHash: pending.id }),
+    });
+    assert.equal(again.status, 409);
+  });
+});
+
+describe("chain writes and email", () => {
+  it("refuses to record a transaction while preprod is closed", async () => {
+    const { cookie } = await signedSession();
+    const res = await fetch(`${url}/api/chain/note`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ txHash: "ab".repeat(32), label: "Fleet frozen" }),
+    });
+    assert.equal(res.status, 403);
+  });
+
+  it("stores an optional email and refuses a malformed one", async () => {
+    const { cookie } = await signedSession();
+    const bad = await fetch(`${url}/api/me`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ email: "not-an-email" }),
+    });
+    assert.equal(bad.status, 400);
+    const ok = await fetch(`${url}/api/me`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ email: "ada@example.com" }),
+    });
+    const body = await ok.json();
+    assert.equal(ok.status, 200);
+    assert.equal(body.email, "ada@example.com");
+  });
+});

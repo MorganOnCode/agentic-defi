@@ -26,5 +26,11 @@ test: _offchain _install
 serve name: build
     @cd ../off-chain && unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC && AGENT_MNEMONIC=$(node -e 'const k = JSON.parse(require("fs").readFileSync(".agent-keys.json", "utf8"))[process.argv[1]]; if (!k) process.exit(1); process.stdout.write(k)' {{quote(name)}}) && export AGENT_MNEMONIC && exec node ../mcp/dist/main.js {{quote(name)}}
 
+# An agent the owner connected from the app. AGENT_MNEMONIC is already in the
+# environment (the keygen printout). It is not read from .agent-keys.json.
+serve-own name: build
+    @test -n "$AGENT_MNEMONIC" || { echo "AGENT_MNEMONIC is not set" >&2; exit 1; }
+    @cd ../off-chain && unset OWNER_MNEMONIC PROTOCOL_MNEMONIC SELLER_MNEMONIC && exec node ../mcp/dist/main.js {{quote(name)}}
+
 clean:
     @rm -rf node_modules dist

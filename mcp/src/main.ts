@@ -14,6 +14,7 @@ import {
 } from "agentic-defi-off-chain/node";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { approvalPosterFromEnv } from "./approvals.js";
 import { vaultServer } from "./server.js";
 
 // Started from the off-chain directory (see the Justfile), so the deployment
@@ -44,5 +45,12 @@ if (!mnemonic) {
   process.exit(1);
 }
 const vault = new Vault({ provider, network }, v, contextOf(d));
-const client = new AgentClient(vault, await walletFromMnemonic(provider, env.networkId, mnemonic), { onCosign: queueWriter(d) });
+const fileQueue = queueWriter(d);
+const remote = approvalPosterFromEnv();
+const client = new AgentClient(vault, await walletFromMnemonic(provider, env.networkId, mnemonic), {
+  onCosign: async (p) => {
+    await fileQueue(p);
+    if (remote) await remote(p);
+  },
+});
 await vaultServer(client, (h) => waitForRefill(provider, h, vault), async () => readPendingQueue(d)).connect(new StdioServerTransport());
