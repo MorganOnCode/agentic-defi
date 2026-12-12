@@ -57,6 +57,13 @@ if [ -z "${YACI_CLI_HOME:-}" ] &&
   YACI_CLI_HOME="$real_home/.yaci-cli"
   export YACI_CLI_HOME
 fi
+# A new `just dev` replaces this checkout's running devnet, as the wrapper's
+# own restart did when every checkout shared one PID file; devnet-stop.sh
+# stops it through its record, checking it is that launch first. This launch
+# is not recorded yet, so it is not among them.
+if [ "${1:-}" = --publish ]; then
+  sh scripts/devnet-stop.sh || refuse "Could not stop this checkout's running devnet; not starting another."
+fi
 # One fixed time format, which devnet-stop.sh reads back the same way.
 started="$(LC_ALL=C TZ=UTC ps -o lstart= -p $$)" || started=""
 [ -n "$started" ] || refuse "Could not read this launch's start time; not starting the devnet."

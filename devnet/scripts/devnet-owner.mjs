@@ -10,6 +10,20 @@
 //                                                 with the reason on stdout;
 //                                                 1 otherwise, with the reason
 //                                                 on stderr
+//   node scripts/devnet-owner.mjs --proxy PGID STARTED FILE
+//                                                 serve both ports on new
+//                                                 127.0.0.1 ports, written to
+//                                                 FILE as "API ADMIN"; each
+//                                                 connection reaches the
+//                                                 devnet only once the server
+//                                                 end of its own upstream
+//                                                 connection is that launch's
+//                                                 (else it is dropped unsent);
+//                                                 a server of another group or
+//                                                 an ended launch appends
+//                                                 "failed" to FILE and stops
+//                                                 the proxy, as does the exit
+//                                                 of the process that started it
 //
 // Run from devnet/ (no exec bit; see the interface contract). It sends no
 // HTTP. A listener is attributed through a connection to the exact address
@@ -22,6 +36,7 @@
 import net from "node:net";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
 
 const PORTS = [8080, 10000];
 const HOST = "127.0.0.1";
@@ -86,8 +101,12 @@ if (process.argv[2] === "--free") {
   process.exit(0);
 }
 
-const [group, started] = process.argv.slice(2);
-if (!/^[1-9][0-9]*$/.test(group ?? "") || !started) fail("usage: devnet-owner.mjs PGID STARTED, or --free");
+const proxy = process.argv[2] === "--proxy";
+const [group, started, stateFile] = process.argv.slice(proxy ? 3 : 2);
+if (!/^[1-9][0-9]*$/.test(group ?? "") || !started || (proxy && !stateFile)) {
+  fail("usage: devnet-owner.mjs PGID STARTED, --proxy PGID STARTED FILE, or --free");
+}
+if (proxy) process.on("exit", (code) => code === 0 || appendFileSync(stateFile, "failed\n"));
 
 // The launch is current while its leader, the yaci-devkit wrapper, lives with
 // the recorded start time (the same fixed format devnet-launch.sh records).
@@ -122,6 +141,42 @@ const serverPids = async (clientPort, port) => {
   }
 };
 
+if (proxy) {
+  const parent = process.ppid;
+  setInterval(() => process.ppid === parent || process.exit(0), 1000);
+  const listening = [];
+  for (const port of PORTS) {
+    const server = net.createServer((client) => {
+      client.pause();
+      client.on("error", () => {});
+      const upstream = net.connect({ host: HOST, port });
+      const drop = () => {
+        upstream.destroy();
+        client.destroy();
+      };
+      upstream.on("error", drop);
+      upstream.once("connect", async () => {
+        const clientPort = upstream.localPort;
+        const pids = await serverPids(clientPort, port);
+        if (pids.length === 0) return drop();
+        for (const pid of pids) {
+          if (groupOf(pid) !== group) fail(`process ${pid}, not this devnet launch, serves ${HOST} port ${port}`);
+        }
+        // Checked after the group: while the leader lives its group number,
+        // and so every process just matched, is this launch's.
+        if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
+        upstream.on("close", () => client.destroy());
+        client.on("close", () => upstream.destroy());
+        upstream.pipe(client);
+        client.pipe(upstream);
+        client.resume();
+      });
+    });
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, HOST, resolve));
+    listening.push(server.address().port);
+  }
+  writeFileSync(stateFile, `${listening.join(" ")}\n`);
+} else {
 if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 let waiting = "";
 for (const port of PORTS) {
@@ -149,4 +204,5 @@ if (leaderStarted() !== started.trim()) fail("the devnet launch has ended");
 if (waiting) {
   console.log(waiting);
   process.exit(3);
+}
 }

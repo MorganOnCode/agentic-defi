@@ -13,8 +13,8 @@ It is a development/testing tool, never deployed, which is why it fills the
 
 | Command | What it does |
 |---|---|
-| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. It fails without starting one if something already listens on the devnet's ports (8080 or 10000), such as a devnet from `just dev` (stop that first), or if it cannot check them. It talks to the devnet only once it has checked, with `lsof`, that its own devnet serves those ports, and it fails if they changed hands while a suite ran. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
-| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
+| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. It fails without starting one if something already listens on the devnet's ports (8080 or 10000), such as a devnet from `just dev` (stop that first), or if it cannot check them. Every request it and its suites send goes through a local proxy that forwards a connection only once `lsof` names its own devnet as the server, so no request reaches another server, and the test fails if the ports change hands. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
+| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. Running it again stops this checkout's running devnet first. |
 | `just clean` | Stop any devnet this checkout's `just dev` or `just test` started and left running (never any other) and clear the connection details from `../.env`. If it cannot confirm a running devnet is one of these, it leaves it alone and fails. |
 | `just build` | No-op (a devnet has nothing to build). |
 
