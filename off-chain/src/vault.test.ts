@@ -10,7 +10,6 @@ import {
   decodeBudgetState,
   feeOwed,
   lossLimit,
-  PROPOSE_TTL_MS,
   proposalWindow,
   spenderScriptsOf,
   vaultDatum,
@@ -167,20 +166,27 @@ describe("Settings proposal window", () => {
   const pressed = Date.UTC(2026, 11, 12, 7, 49, 42);
   const nextBlock = Date.UTC(2026, 11, 12, 7, 50, 40);
 
-  it("keeps that press's proposal valid until the next block", () => {
-    const w = proposalWindow(latestBlock, pressed, PROPOSE_TTL_MS);
+  it("keeps that press's proposal on preprod valid until the next block", () => {
+    const w = proposalWindow("preprod", latestBlock, pressed);
     expect(w.validFrom).toBe(latestBlock);
     expect(w.validFrom + w.ttlMs).toBe(Date.UTC(2026, 11, 12, 7, 52, 42));
     expect(w.validFrom + w.ttlMs).toBeGreaterThan(nextBlock);
   });
 
   it("starts at the latest block when the clock is behind the chain", () => {
-    const w = proposalWindow(latestBlock, latestBlock - 30_000, PROPOSE_TTL_MS);
+    const w = proposalWindow("preprod", latestBlock, latestBlock - 30_000);
     expect(w).toEqual({ validFrom: latestBlock, ttlMs: 180_000 });
   });
 
   it("starts at most five minutes after the latest block when the clock is far ahead", () => {
-    const w = proposalWindow(latestBlock, latestBlock + 3_600_000, PROPOSE_TTL_MS);
+    const w = proposalWindow("preprod", latestBlock, latestBlock + 3_600_000);
     expect(w).toEqual({ validFrom: latestBlock, ttlMs: 480_000 });
+  });
+
+  // Only preprod was asked for: elsewhere a freeze keeps applying as soon as
+  // before, 60 s from the latest block, whatever the clock says.
+  it("keeps the 60 s window from the latest block on other networks", () => {
+    expect(proposalWindow("preview", latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 60_000 });
+    expect(proposalWindow("mainnet", latestBlock, pressed)).toEqual({ validFrom: latestBlock, ttlMs: 60_000 });
   });
 });

@@ -223,7 +223,7 @@ them (`just test-integration`), and read from the preprod run's transactions.
 | ADA a vault locks | 75.48 ADA: 67.97 in its reference script outputs, which the owner holds and can spend back separately; 6 in stake deposits for its three scripts and 1.51 in the vault output, both returned on close | The same 67.97 ADA of reference scripts and 6 ADA of deposits for agent-1 |
 | Network fee per refill, scripts by reference | 0.60 ADA (1.02 ADA with the scripts attached) | 0.59 to 0.74 ADA across the run's refills |
 | Protocol fee output on a small ADA refill | 1.14 ADA: the 1 ADA floor raised to the output's ledger minimum | 1.14 ADA |
-| Freeze to the first refused spend | 23 s, with a 20 s proposal window and no apply delay | 88 s to apply the freeze, from the command line, with the earlier 60 s proposal window; the refused spend was a separate later command. The window is now three minutes from when the proposal is built, so a freeze now takes about two minutes longer to apply |
+| Freeze to the first refused spend | 23 s, with a 20 s proposal window and no apply delay | 88 s to apply the freeze, from the command line, with the earlier 60 s proposal window; the refused spend was a separate later command. On preprod the window now runs three minutes from when the proposal is built (from at most five minutes after the latest block), so a freeze there takes about two minutes longer to apply |
 
 ## Run it
 

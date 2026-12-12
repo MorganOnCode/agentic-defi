@@ -72,38 +72,48 @@ export const MAX_FLOOR_LOVELACE = 1_000_000n;
 /** How long an agent spend stays valid, at most. */
 export const SPEND_TTL_MS = 10 * 60_000;
 
-/**
- * How long a Settings proposal stays valid by default, counted from when it is
- * built; apply waits for it to end. Preprod makes a block every 20 s on
- * average but goes 60 s without one about one time in twenty, and 180 s about
- * one time in ten thousand (each 1 s slot has a 5% chance of a block), so a
- * shorter window can expire in the mempool before any block takes it.
- */
-export const PROPOSE_TTL_MS = 180_000;
+/** How long a Settings proposal stays valid by default; apply waits for it to end. */
+export const PROPOSE_TTL_MS = 60_000;
 
 /**
- * The most a proposal's window may start after the latest block's time. A
- * clock set ahead would otherwise push the window, and so the apply, that far
- * into the future; preprod going five minutes without a block is not expected.
+ * How long a Settings proposal stays valid on preprod by default, counted
+ * from when it is built; apply waits for it to end. Preprod makes a block
+ * every 20 s on average but goes 60 s without one about one time in twenty,
+ * and 180 s about one time in ten thousand (each 1 s slot has a 5% chance of
+ * a block), so a shorter window can expire in the mempool before any block
+ * takes it. Other networks keep PROPOSE_TTL_MS from the latest block, so an
+ * owner's freeze there applies as soon as before.
+ */
+export const PREPROD_PROPOSE_TTL_MS = 180_000;
+
+/**
+ * The most a preprod proposal's window may start after the latest block's
+ * time. A clock set ahead would otherwise push the window, and so the apply,
+ * that far into the future. The cost: when the provider's latest block is
+ * older than this plus the window, the proposal has already expired and the
+ * node refuses it.
  */
 export const MAX_PROPOSE_CLOCK_LEAD_MS = 5 * 60_000;
 
 /**
- * Validity of a Settings proposal: from the latest block's time, which the
- * node has already passed, to `windowMs` after now. Counting the end from the
- * latest block instead would shorten the window by however long ago that
- * block was, before the wait for the next block even starts. The Settings
- * validator reads only the upper bound (spend.ak in ContractsLibrary), so the
- * lower bound may lie in the past. A clock behind the chain starts the window
- * at the block's time.
+ * Validity of a Settings proposal, valid from the latest block's time, which
+ * the node has already passed. On preprod it ends `ttlMs` (default
+ * PREPROD_PROPOSE_TTL_MS) after the clock: counting from the latest block
+ * instead shortens the window by however long ago that block was, before the
+ * wait for the next block even starts. The Settings validator reads only the
+ * upper bound (spend.ak in ContractsLibrary), so the lower bound may lie in
+ * the past. A clock behind the chain starts the window at the block's time.
+ * Elsewhere it ends `ttlMs` (default PROPOSE_TTL_MS) after the latest block.
  */
 export function proposalWindow(
+  network: NetworkInput,
   blockTime: number,
   clock: number,
-  windowMs: number,
+  ttlMs?: number,
 ): { validFrom: number; ttlMs: number } {
+  if (network !== "preprod") return { validFrom: blockTime, ttlMs: ttlMs ?? PROPOSE_TTL_MS };
   const start = Math.min(Math.max(blockTime, clock), blockTime + MAX_PROPOSE_CLOCK_LEAD_MS);
-  return { validFrom: blockTime, ttlMs: start - blockTime + windowMs };
+  return { validFrom: blockTime, ttlMs: start - blockTime + (ttlMs ?? PREPROD_PROPOSE_TTL_MS) };
 }
 
 /** A Settings instance this project launched: enough to re-derive its script. */
@@ -582,9 +592,9 @@ export type ChainInput = {
   /** Replaces the builder's script evaluator (tests use it to send attacks to the node). */
   evaluator?: IEvaluator;
   /**
-   * How long a Settings proposal stays valid after it is built (default
-   * PROPOSE_TTL_MS). It must outlast the longest wait for a block plus
-   * submission; a freeze applies only after it.
+   * How long a Settings proposal stays valid (see proposalWindow: after it is
+   * built on preprod, after the latest block elsewhere). It must outlast the
+   * longest wait for a block plus submission; a freeze applies only after it.
    */
   proposeTtlMs?: number;
   /**
@@ -746,7 +756,7 @@ export class SettingsInstance {
     // hold a proposal the caller did not see and would replace.
     const { utxo, datum } = snapshot ?? (await this.fetch());
     const timing = {
-      ...proposalWindow(blockTime, now ?? Date.now(), this.input.proposeTtlMs ?? PROPOSE_TTL_MS),
+      ...proposalWindow(this.input.network, blockTime, now ?? Date.now(), this.input.proposeTtlMs),
       applyDelay: this.deployment.applyDelay,
     };
     const builder = newBuilder(this.input);

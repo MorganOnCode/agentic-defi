@@ -164,13 +164,17 @@ The owner chooses the fleet Settings delay when launching it; 0 lets a freeze
 apply as soon as its proposal window closes.
 
 A Settings proposal (freeze, unfreeze, members, protocol fee) is valid from the
-latest block's time until three minutes after the client builds it. The
-Settings validator anchors the apply on the window's upper bound, so a longer
-window delays the apply by the same amount; three minutes is the trade-off
-that keeps a proposal alive through a stretch without blocks (preprod goes 60
-s without one about one time in twenty) while a freeze still applies within
-minutes. Counting the window from the latest block instead would shorten it by
-that block's age.
+latest block's time. On preprod it stays valid until three minutes after the
+client builds it, counted from the client's clock; that start is never more
+than five minutes after the latest block the provider reports, so when the
+reported block is older than eight minutes the proposal has already expired and
+the node refuses it. The Settings validator anchors the apply on the window's
+upper bound, so a longer window delays the apply by the same amount. Three
+minutes is the trade-off that keeps a proposal alive through most stretches
+without blocks (preprod goes 60 s without one about one time in twenty, and
+three minutes about one time in ten thousand; a longer stretch still expires
+it) while a freeze still applies within minutes. On other networks a proposal
+stays valid for 60 s from the latest block's time, as before.
 
 ## Vesting drip (optional)
 
