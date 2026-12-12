@@ -1,12 +1,38 @@
-# devex-hackathon: budget accounts for treasuries that let AI agents spend
+<div align="center">
+
+<img src="pitch/assets/core.png" alt="The LG1 mascot, a round robot" width="160">
+
+# LG1
 
 [![CI](https://github.com/MorganOnCode/agentic-defi/actions/workflows/ci.yml/badge.svg)](https://github.com/MorganOnCode/agentic-defi/actions/workflows/ci.yml)
 
-**Give the agent a budget, not the treasury.**
+<p align="center">
+  <b>Give the agent a budget, not the treasury.</b><br>
+  On-chain budget vaults on Cardano that let AI agents spend a treasury's money inside limits the chain enforces.
+</p>
+
+<p align="center">
+  <a href="#deployed-on-preprod"><img alt="Live on Cardano preprod" src="https://img.shields.io/badge/live-Cardano%20preprod-6d4aff"></a>
+  <a href="#hackathon-requirements"><img alt="Built on ContractsLibrary v0.2.0" src="https://img.shields.io/badge/ContractsLibrary-v0.2.0-2f6feb"></a>
+  <a href="#give-an-ai-agent-its-vault-over-mcp"><img alt="MCP server with four vault tools" src="https://img.shields.io/badge/MCP-4%20vault%20tools-1f883d"></a>
+  <a href="#tests"><img alt="56 Aiken tests and a devnet attack suite" src="https://img.shields.io/badge/Aiken%20tests-56-0a7ea4"></a>
+</p>
+
+<p align="center">
+  <a href="https://preprod.cardanoscan.io/address/addr_test1wr4pwc9qesdek4nqk5d7tyntwqsy6w5f4kvc5hw5xcl2kjg304uph"><b>Live vault on preprod</b></a> ·
+  <a href="docs/demo-walkthrough.md">Demo walkthrough</a> ·
+  <a href="pitch/pitch.pdf">Pitch (PDF)</a> ·
+  <a href="pitch/one-pager.pdf">One-pager</a> ·
+  <a href="spec/agent-vault.md">Spec and threat model</a>
+</p>
+
+</div>
+
+<img align="right" width="380" src="docs/assets/console-agent-1.png" alt="The treasury console's card for the live preprod vault agent-1: budget left today, float, loss limit, key expiry, the owner co-sign amount, its recent refills with their protocol fees, a disbursement trail CSV button and two active vesting drip locks">
 
 A DAO or team treasury that lets an AI agent pay for APIs, data or compute has
-to hand that agent a key, and a key has no limit. This project gives each agent
-a **vault** on the
+to hand that agent a key, and a key has no limit. LG1 gives each agent a
+**vault** on the
 [ContractsLibrary](https://github.com/input-output-hk/contracts-library) smart
 wallet with limits the chain enforces:
 
@@ -21,6 +47,35 @@ wallet with limits the chain enforces:
 Every agent refill pays a small **protocol fee** to the protocol treasury, from
 the same script as the limits. No server sits between the agents and the chain,
 and none holds a key.
+
+Pictured: the live vault agent-1 in the treasury console, read from preprod.
+
+<br clear="right">
+
+## Hackathon requirements
+
+| Requirement | Where it is met |
+|---|---|
+| First commit from `cardano-init` | The first commit is the untouched output of cardano-init 0.6.1 (`--contracts-library --devnet yaci`); see [Pre-existing and open-source components](#pre-existing-and-open-source-components) |
+| Uses ContractsLibrary | The smart wallet, Settings, recipient allow-list, fee cap and linear vesting scripts of v0.2.0, unmodified; this project adds the `agent_rule` and `drip_forwarder` scripts |
+| `just build`, `just test`, `just frontend` | All three run from the repository root; see [Run it](#run-it) |
+| Tests | 56 Aiken unit and property tests, off-chain unit tests, and a devnet suite that sends every attack in the spec to a node; see [Tests](#tests) |
+| Deployed on a testnet | Two vaults, the fee and fleet Settings and a drip on preprod, with every transaction linked in [Deployed on preprod](#deployed-on-preprod) |
+| Specification and security | [`spec/agent-vault.md`](spec/agent-vault.md): actors, transactions, invariants and threat model |
+| Business pitch with profitability | [`pitch/pitch.pdf`](pitch/pitch.pdf), [`pitch/one-pager.pdf`](pitch/one-pager.pdf) and the [talk track](pitch/talk-track.md) |
+| Team | Morgan ([@MorganOnCode](https://github.com/MorganOnCode)) |
+
+## What only LG1 does
+
+Citax Vault, another entry in this hackathon, also puts AI agents on
+ContractsLibrary smart accounts with on-chain spending limits and an
+allow-list, and cites the same AlphaGrowth audit sections. This is what LG1
+adds, compared with what the Citax Vault README describes.
+
+| | LG1 | Citax Vault |
+|---|---|---|
+| On-chain agent limits | Budget per period, key expiry, recipient allow-list, fee cap | Spending limit, period limit, allow-list, fee cap |
+| **Only in LG1** | **MCP tools**: a model gets its vault as four tools<br>**Self-refilling float**: agents refill themselves and pay sellers over HTTP 402<br>**One-switch fleet freeze**: the owner stops every agent at once<br>**Co-sign queue**: spends above a set amount wait for the owner<br>**Disbursement trail CSV**: every payment out of a vault, naming who signed<br>**Drip feed**: vesting locks that top up a vault on a schedule | Not in its README |
 
 It is built first for DAO and team treasuries whose agents spend the treasury's
 money: the treasury keeps the owner key, sets each agent's budget, and gets a
@@ -48,21 +103,50 @@ as a signer" (section 2.15, page 20); this vault is built for that gap.
 
 ## How it works
 
+```mermaid
+flowchart TB
+  owner["<b>Owner</b><br/>treasury key"]
+  subgraph vault["Vault: ContractsLibrary smart wallet"]
+    direction TB
+    rule["<b>agent_rule</b> (this project)<br/>agent key and expiry<br/>budget per period<br/>owner co-sign above an amount<br/>protocol fee"]
+    allow["<b>full_recipient_allow_list</b> (library)<br/>float, treasury, approved sellers only"]
+    cap["<b>fee_cap</b> (library)<br/>network fee at most 3 ADA"]
+    floor["<b>M-of-N floor</b> (library)<br/>agent keys from the fleet Settings"]
+  end
+  float["<b>Agent float</b><br/>hot key"]
+  sellers["<b>Sellers</b><br/>HTTP 402 APIs"]
+  treasury["<b>Protocol treasury</b>"]
+  owner -- "funds, sets rules, freezes, closes: no fee" --> vault
+  vault -- "refill, checked on chain" --> float
+  vault -- "protocol fee" --> treasury
+  float -- "pays" --> sellers
 ```
-Owner (admin key) ──funds, sets rules, freezes, closes: no fee──┐
-                                                                 ▼
-         ┌──────────── Vault: ContractsLibrary smart wallet ────────────┐
-         │ every agent spend must pass:                                  │
-         │   agent_rule (this project): agent key + expiry, budget per   │
-         │     period, owner co-sign above an amount, protocol fee       │
-         │   full_recipient_allow_list (library): float, treasury,       │
-         │     approved sellers only                                     │
-         │   fee_cap (library): network fee at most 3 ADA                │
-         │   M-of-N floor (library): agent keys from the fleet Settings  │
-         └───────────────────────────────────────────────────────────────┘
-              │ refill (checked on-chain)          │ protocol fee
-              ▼                                    ▼
-      Agent float (hot key) ──HTTP 402──▶ Sellers       Protocol treasury
+
+Every agent spend from the vault must pass all four checks. One agent's day,
+as the MCP tools and the console run it:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as AI agent (MCP)
+  participant S as Seller API
+  participant F as Agent float
+  participant V as Vault
+  participant T as Protocol treasury
+  participant O as Owner
+  A->>S: Ask for data
+  S-->>A: HTTP 402: pay 1 ADA
+  A->>V: vault_pay finds the float low and refills
+  V->>F: Refill inside the day's budget
+  V->>T: Protocol fee, same transaction
+  F->>S: 1 ADA
+  S-->>A: Data
+  A->>V: vault_refill above the co-sign amount
+  Note over A,O: Waits in the co-sign queue
+  O->>V: Co-signs
+  V->>F: Refill, with its protocol fee to the treasury
+  O->>V: Freezes the fleet
+  A-xV: Next refill refused on chain
 ```
 
 - **Vault**: one ContractsLibrary smart wallet per agent, unmodified. Its admin
