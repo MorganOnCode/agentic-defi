@@ -25,7 +25,14 @@ import { api, type Agent } from "./api";
 // local devnet indexer, because a wallet pointed at preprod would read the
 // wrong chain. Each step is one wallet signature.
 
-type Clock = { name: string; magic?: number; systemStart: number; slotLengthMs: number; epochLength: number };
+type Clock = {
+  name?: string;
+  magic?: number;
+  systemStart?: number;
+  slotLengthMs?: number;
+  epochLength?: number;
+  slotConfig?: { slotLength: number };
+};
 
 export type Step = { id: string; label: string; state: "waiting" | "signing" | "done" | "error"; detail?: string };
 
@@ -54,7 +61,16 @@ export async function ownerOf(walletName: string, address: string, indexerUrl: s
     signTx: (tx: string, partial?: boolean) => browser.signTx(tx, partial ?? false),
     submitTx: (tx: string) => provider.submitTx(tx),
   };
-  return { provider, wallet, network: customNetwork(clock), address };
+  const network = clock.slotConfig
+    ? clock as ReturnType<typeof customNetwork>
+    : customNetwork({
+        name: clock.name ?? "devnet",
+        systemStart: clock.systemStart ?? 0,
+        slotLengthMs: clock.slotLengthMs ?? 0,
+        epochLength: clock.epochLength ?? 0,
+        ...(clock.magic !== undefined ? { magic: clock.magic } : {}),
+      });
+  return { provider, wallet, network, address };
 }
 
 async function send(owner: Owner, built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }): Promise<string> {
@@ -186,6 +202,7 @@ export async function freezeFleet(owner: Owner, fleet: SettingsDeployment, onSte
   const proposed = await apiFleet.proposeFreeze();
   const hash = await send(owner, proposed.built);
   await post("/api/chain/note", { txHash: hash, label: "Fleet freeze proposed" });
+  onStep({ id: "freeze", label: "Propose freeze", state: "done", detail: hash });
   onStep({ id: "apply", label: "Apply freeze", state: "waiting" });
   while ((await chainTime(owner.provider)) < proposed.applyAfter) await new Promise((r) => setTimeout(r, 1000));
   onStep({ id: "apply", label: "Apply freeze", state: "signing" });
@@ -201,7 +218,7 @@ export async function changeLimits(
   fleet: SettingsDeployment,
   current: VaultDeployment,
   next: { maxSpendAda: number; cosignAda: number; expiryDays: number },
-): Promise<void> {
+): Promise<string> {
   const deployment = readVault(current);
   const vault = new Vault({ provider: owner.provider, network: owner.network }, deployment, contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
   const now = await chainTime(owner.provider);
@@ -215,6 +232,7 @@ export async function changeLimits(
   const changed = await vault.changeLimits(owner.wallet as never, updated);
   const txHash = await send(owner, changed.built);
   await post("/api/chain/vault", { txHash, deployment: changed.deployment, label: `Vault ${deployment.name} limits changed` });
+  return txHash;
 }
 
 export async function closeVault(
@@ -222,12 +240,13 @@ export async function closeVault(
   protocol: SettingsDeployment & { treasury: string },
   fleet: SettingsDeployment,
   current: VaultDeployment,
-): Promise<void> {
+): Promise<string> {
   const deployment = readVault(current);
   const vault = new Vault({ provider: owner.provider, network: owner.network }, deployment, contextOf({ network: "devnet", protocol, fleet, vaults: [], txs: [] }));
   const built = await vault.close(owner.wallet as never);
   const txHash = await send(owner, built);
   await post("/api/chain/closed", { txHash, name: deployment.name });
+  return txHash;
 }
 
 export async function cosign(
